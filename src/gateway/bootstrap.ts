@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import type { GatewayDisconnect, InteractionEvent, MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 import { SessionManager, type DshAgentRegistry } from '../session/index.ts';
-import { handleInbound, createOutboundHandler, createTurnTracker } from '../transport/index.ts';
+import { handleInbound, createOutboundHandler, createTurnTracker, injectUserText } from '../transport/index.ts';
 import { QqInputRegistry, inputOriginTtlMs } from '../transport/qq-input-origin.ts';
 import { parseStreamFrame } from '../transport/events.ts';
 import { ReplyLimiter } from '../transport/reply-limiter.ts';
@@ -151,6 +151,8 @@ export async function bootstrapGateway(
   const questionChannel = new QuestionChannel(manager, sender, config, logger, turnTracker);
   manager.questionChannel = questionChannel;
   questionChannel.install(ctx as unknown as Parameters<typeof questionChannel.install>[0]);
+  // 尾部编号选项的快捷按钮兜底：出站检测 → 通道登记键盘（出站先构造，故构造后回填）
+  outbound.setQuickReplySource(questionChannel);
 
   // ── 审批通道（approval/request → QQ 两按钮审批） ──
   const approvalChannel = new ApprovalChannel(manager, sender, config, logger, turnTracker);
@@ -171,6 +173,16 @@ export async function bootstrapGateway(
       target: {
         questionChannel: manager.questionChannel,
         approvalChannel: manager.approvalChannel,
+      },
+      // 未命中问答/审批时兜底：出站挂的快捷按钮 → 注入为用户消息（点击等同回复编号）
+      fallthrough: (ev) => {
+        const quick = questionChannel.consumeQuickReply(ev);
+        if (!quick) return false;
+        void injectUserText(manager, quick.scope, quick.peerId, quick.senderId, quick.text, logger, qqInputs)
+          .catch((err: unknown) => {
+            logger.error(`im-qqbot: quick-reply inject failed: ${err instanceof Error ? err.message : String(err)}`);
+          });
+        return true;
       },
     });
   });
