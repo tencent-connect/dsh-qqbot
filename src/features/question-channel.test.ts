@@ -579,3 +579,105 @@ describe('QuestionChannel.install routing (user-questions/request waterfall)', (
       .toThrow('waterfall listener not installed');
   });
 });
+
+describe('QuestionChannel.install 多实例（多 bot，各实例各注册一个 waterfall listener）', () => {
+  /** 每 bot 一个 manager：只认自己 appId 下的会话，sessionKey 带 appId */
+  function botRig(appId: string, peer: string, sessionId: string) {
+    const sent: SentMessage[] = [];
+    const record: QuestionSessionRecordLike = {
+      sessionKey: `qqbot:${appId}:c2c:${peer}`,
+      scope: 'c2c',
+      replyTarget: { scope: 'c2c', targetId: peer, msgId: 'm' },
+    };
+    (record as { sessionId?: string }).sessionId = sessionId;
+    const manager = createManager({
+      findBySessionId: (id) => (id === sessionId ? record : undefined),
+      getSessionRecord: (scope, p) => makeRecord(`qqbot:${appId}:${scope}:${p}`, scope),
+    });
+    const ch = new QuestionChannel(manager, createSender(sent), { requireMention: false, askTimeoutMs: 60_000 }, createLogger());
+    return { ch, sent, peer };
+  }
+
+  /** 模拟宿主 waterfall：多个 listener 按 prepend 链依次调用，命中 return，否则 next() */
+  function createMultiHost() {
+    const handlers: Array<(req: unknown, next: () => Promise<UserQuestionResult>) => unknown> = [];
+    const host: QuestionChannelHost = {
+      on: (_event, h, options) => {
+        if (options?.prepend) handlers.unshift(h);
+        else handlers.push(h);
+        return () => {
+          const i = handlers.indexOf(h);
+          if (i >= 0) handlers.splice(i, 1);
+        };
+      },
+    };
+    const call = (request: UserQuestionRequest, next: () => Promise<UserQuestionResult>): Promise<UserQuestionResult> => {
+      const invoke = (i: number): Promise<UserQuestionResult> => {
+        if (i >= handlers.length) return next();
+        return handlers[i]!(request, () => invoke(i + 1)) as Promise<UserQuestionResult>;
+      };
+      return invoke(0);
+    };
+    return { host, call };
+  }
+
+  it('两个 bot 的会话各自路由到自己的 QQ 通道，互不双发', async () => {
+    const a = botRig('app-a', 'ua', 'sess-a');
+    const b = botRig('app-b', 'ub', 'sess-b');
+    const { host, call } = createMultiHost();
+    a.ch.install(host);
+    b.ch.install(host);
+    const next = vi.fn(async () => ({ answers: [] }));
+
+    const pa = call({ questions: [q2()], agent: { id: 'sess-a' } }, () => new Promise<UserQuestionResult>(() => {}));
+    await sleep(10);
+    expect(a.sent).toHaveLength(1);
+    expect(b.sent).toHaveLength(0);
+    expect(a.ch.tryAnswer('c2c', a.peer, '1')).toBe(true);
+    expect(await pa).toEqual({ answers: [{ id: 'q', selected: ['A'] }] });
+
+    const pb = call({ questions: [q2()], agent: { id: 'sess-b' } }, () => new Promise<UserQuestionResult>(() => {}));
+    await sleep(10);
+    expect(b.sent).toHaveLength(1);
+    expect(a.sent).toHaveLength(1);
+    expect(b.ch.tryAnswer('c2c', b.peer, '2')).toBe(true);
+    expect(await pb).toEqual({ answers: [{ id: 'q', selected: ['B'] }] });
+
+    expect(next).toHaveBeenCalledTimes(0); // 两个 bot 的提问都没落回宿主默认界面
+  });
+
+  it('非 QQ 会话仍委托宿主 answerer（next 链走到末端）', async () => {
+    const a = botRig('app-a', 'ua', 'sess-a');
+    const b = botRig('app-b', 'ub', 'sess-b');
+    const { host, call } = createMultiHost();
+    a.ch.install(host);
+    b.ch.install(host);
+    const next = vi.fn(async () => ({ answers: [] }));
+
+    await call({ questions: [q2()], agent: { id: 'sess-web' } }, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(a.sent).toHaveLength(0);
+    expect(b.sent).toHaveLength(0);
+  });
+
+  it('一个实例卸载不影响另一个；全部卸载后不再有 QQ listener', async () => {
+    const a = botRig('app-a', 'ua', 'sess-a');
+    const b = botRig('app-b', 'ub', 'sess-b');
+    const { host, call } = createMultiHost();
+    a.ch.install(host);
+    b.ch.install(host);
+
+    a.ch.uninstall();
+    const p = call({ questions: [q2()], agent: { id: 'sess-b' } }, () => new Promise<UserQuestionResult>(() => {}));
+    await sleep(10);
+    expect(b.sent).toHaveLength(1);
+    b.ch.tryAnswer('c2c', b.peer, '1');
+    await p;
+
+    b.ch.uninstall();
+    const next = vi.fn(async () => ({ answers: [] }));
+    expect(await call({ questions: [q2()], agent: { id: 'sess-b' } }, next)).toEqual({ answers: [] });
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+});

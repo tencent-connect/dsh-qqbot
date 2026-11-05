@@ -150,10 +150,13 @@ export class QuestionChannel {
   }
 
   /**
-   * 注册 `user-questions/request` waterfall answerer。
+   * 注册 user-questions/request waterfall answerer。
    * 监听不依赖服务激活：宿主校验完请求才经 waterfall 派发，未挂载时无请求到达。
-   * `global` 必需（事件按 agent 作用域派发）；`prepend` 排链首——route 会替换
+   * global 必需（事件按 agent 作用域派发）；prepend 排链首——route 会替换
    * request.signal，须先于其他 answerer 收到请求。
+   *
+   * 多 bot：每个实例各自注册一次（每个实例有自己的 manager，route 按会话归属判定，
+   * 找不到就 next()），所以多个 listener 天然互不干扰，不需要进程级 ask patch。
    */
   public install(ctx: QuestionChannelHost): void {
     this.offListen = ctx.on('user-questions/request', (request: unknown, next: unknown) => {
