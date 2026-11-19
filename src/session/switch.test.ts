@@ -443,10 +443,11 @@ describe('switchCommand — 带参数', () => {
 });
 
 describe('switchCommand — 注册属性', () => {
-  it('私聊/群聊均可用，且挂了白名单鉴权（改绑定属管理动作）', () => {
+  it('私聊/群聊均可用；权限由 access.commandMode 在分发层裁决', () => {
     const command = makeCommand(fakeManager(LISTABLE));
     expect(command.name).toBe('switch');
     expect(command.scope).toBe('all');
-    expect(command.authorized).toBeTypeOf('function');
+    // 0.5.6 起命令不再自带 authorized 钩子：统一由分发层按 access.commandMode 判定
+    expect(command).not.toHaveProperty('authorized');
   });
 });
