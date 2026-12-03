@@ -220,6 +220,12 @@ export async function bootstrapGateway(
         logger.error(`Bot start failed: ${err instanceof Error ? err.message : String(err)}`);
       });
 
+      // 启动预热：恢复 prefs 里已绑定的会话，让非入站触发的投递（issue-watch、cron 等）
+      // 不必等用户先发一条消息。异步执行，不阻塞 bot.start()，也不拖慢插件激活。
+      void manager.warmupBoundSessions().catch((err: unknown) => {
+        logger.warn(`warmup failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
+
       return async () => {
         logger.info('Shutting down');
         questionChannel.uninstall();
