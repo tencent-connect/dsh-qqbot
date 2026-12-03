@@ -10,7 +10,7 @@
  * 保留上游的回复、模型与提示词设置，并管理账号访问范围。
  */
 import { createElement, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Switch, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, Input, Switch, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives';
 
 import { rpcCall, RpcError } from './rpc.ts';
 import { CONFIG_METHODS, CONFIG_RPC_ENDPOINT, RPC_ERROR_CODES, type ModelCatalogResult } from '../shared/rpc-protocol.ts';
@@ -405,6 +405,11 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
         ),
         createElement('p', { className: 'imqb-cfg-hint' }, '任务进行中新消息的处理方式：排队在当前任务结束后处理，插话立即补充到当前任务。切换需保存并重载插件，会中断进行中的任务。'),
       ),
+      createElement('div', { className: 'imqb-cfg-field' },
+        createElement('label', { className: 'imqb-cfg-label', htmlFor: 'imqq-cwd' }, 'Agent 工作目录'),
+        createElement(Input, { id: 'imqq-cwd', className: 'imqb-cfg-input', value: form.cwd ?? '', placeholder: '留空使用默认目录',
+          onChange: (event: React.ChangeEvent<HTMLInputElement>) => patch('cwd', event.target.value) }),
+        createElement('p', { className: 'imqb-cfg-hint' }, '支持绝对路径或以 ~ 开头；保存重载后对新会话生效。该目录下的文件都可被机器人读取并发送到 QQ，请勿设为 / 或 ~ 这类范围过大的目录。')),
       createElement('div', { className: 'imqb-cfg-group-title' }, '模型与提示词'),
       createElement(ComboboxField, {
         key: 'model', id: 'imqq-model', label: '模型', value: modelRef,
@@ -428,9 +433,6 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
         createElement('label', { className: 'imqb-cfg-label', htmlFor: `imqq-${key}` }, label),
         createElement('textarea', { id: `imqq-${key}`, className: 'imqb-cfg-textarea', value: form[key] ?? '', rows: 3,
           onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => patch(key, event.target.value) }))),
-      form.cwd === undefined ? null : createElement('div', { className: 'imqb-cfg-field' },
-        createElement('span', { className: 'imqb-cfg-label' }, 'Agent 工作目录（只读）'),
-        createElement('p', { className: 'imqb-cfg-readonly' }, form.cwd)),
     ),
     createElement('div', { className: 'imqb-cfg-footer' },
       createElement('p', { className: `imqb-cfg-note${result === null ? '' : result.kind === 'failed' ? ' imqb-cfg-note--error' : ' imqb-cfg-note--ok'}`, role: result?.kind === 'failed' ? 'alert' : 'status', 'aria-live': 'polite' }, message),

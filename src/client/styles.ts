@@ -158,8 +158,8 @@ const CONFIG_PANEL_CSS = `
 .imqb-cfg-note { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
 .imqb-cfg-note--error { color: var(--dsw-alias-state-error-primary); }
 .imqb-cfg-note--ok { color: var(--dsw-alias-label-secondary); }
-/* cwd 只读行 */
-.imqb-cfg-readonly { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-all; margin: 0; }
+/* cwd 输入框：路径用等宽字体 */
+.imqb-cfg-input { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 /* 组合框：输入框 + 候选面板（模型 / 预设） */
 .imqb-combo { position: relative; }
 .imqb-combo-input { width: 100%; }

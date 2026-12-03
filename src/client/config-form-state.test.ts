@@ -9,7 +9,7 @@ function baseline(): ConfigWire {
 }
 
 describe('config form draft reconciliation', () => {
-  it('keeps a group edit while accepting a newly bound private owner and readonly fields', () => {
+  it('keeps a group edit while accepting a newly bound private owner and untouched fields', () => {
     const initial = baseline();
     const form: ConfigWire = { ...initial, access: { ...initial.access!, groupMode: 'allowlist', groupAllow: ['group-a'] } };
     const incoming: ConfigWire = { ...initial, cwd: '/new', streaming: false, access: { ...initial.access!, c2cAllow: ['new-owner'] } };
@@ -53,16 +53,25 @@ describe('config form draft reconciliation', () => {
     expect(form.access!.c2cAllow).toEqual([' owner ', '', 'owner', 'second', '  ']);
   });
 
-  it('never submits readonly values or stores unrecognized response fields', () => {
+  it('never submits credential values or stores unrecognized response fields', () => {
     const initial = baseline();
-    const serverResponse = { ...initial, appSecret: 'must-not-store', cwd: '/changed', newSecret: 'unknown' };
+    const serverResponse = { ...initial, appSecret: 'must-not-store', newSecret: 'unknown' };
 
     expect(configPatch(initial, serverResponse)).toEqual({});
     const stored = configDraft(serverResponse, { ...serverResponse, model: 'edited' });
     expect(JSON.stringify(stored)).not.toContain('must-not-store');
     expect(JSON.stringify(stored)).not.toContain('newSecret');
-    expect(stored.form.cwd).toBeUndefined();
     expect(stored.form.model).toBe('edited');
+  });
+
+  it('submits a working-directory edit without surrounding blanks and keeps it through a refresh', () => {
+    const base = baseline();
+    expect(configPatch(base, normalizeConfig({ ...base, cwd: ' ~/projects ' }))).toEqual({ cwd: '~/projects' });
+    const rebased = rebaseConfig(base, { ...base, cwd: '' }, { ...base, cwd: '/elsewhere', streaming: false });
+    expect(rebased.cwd).toBe('');
+    expect(rebased.streaming).toBe(false);
+    expect(configDraft(rebased, rebased).form.cwd).toBe('');
+    expect(parseConfigDraft({ baseline: base, form: { ...base, cwd: 42 } })).toBeUndefined();
   });
 
   it('rejects corrupt persisted field values', () => {
