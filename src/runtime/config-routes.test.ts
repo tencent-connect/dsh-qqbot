@@ -202,10 +202,23 @@ describe('config rpc handler', () => {
     expect(result).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('凭据') } });
   });
 
-  it('config.set：cwd 只读字段被拒绝', async () => {
-    const { call } = createHarness();
-    const result = await call(CONFIG_METHODS.configSet, { cwd: '/etc' });
-    expect(result).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('只读') } });
+  it('config.set：cwd 接受绝对路径与 ~ 开头，空串表示默认目录，其余拒绝', async () => {
+    const onUpdateConfig = vi.fn(() => true);
+    const { call } = createHarness({ onUpdateConfig });
+    expect(await call(CONFIG_METHODS.configSet, { cwd: ' /mnt/workspace/dsh ' })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ cwd: '/mnt/workspace/dsh' });
+    expect(await call(CONFIG_METHODS.configSet, { cwd: '~/projects' })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ cwd: '~/projects' });
+    expect(await call(CONFIG_METHODS.configSet, { cwd: '~' })).toMatchObject({ ok: true });
+    expect(await call(CONFIG_METHODS.configSet, { cwd: '   ' })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ cwd: '' });
+    expect(await call(CONFIG_METHODS.configSet, { cwd: '' })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ cwd: '' });
+    expect(onUpdateConfig).toHaveBeenCalledTimes(5);
+    for (const cwd of ['workspace', './workspace', '../other', '~alice/work', '~ /x', '/etc/\0x', 'x'.repeat(4097), 42]) {
+      expect(await call(CONFIG_METHODS.configSet, { cwd })).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('cwd') } });
+    }
+    expect(onUpdateConfig).toHaveBeenCalledTimes(5);
   });
 
   it('config.set：未知/类型错误字段被 Schema 拒绝', async () => {

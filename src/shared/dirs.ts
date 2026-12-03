@@ -19,10 +19,16 @@ export const PLUGIN_HOME = resolvePluginHome(process.env.QQBOT_DATA_DIR, homedir
 
 /**
  * agent 工作目录：显式配置优先（空串视为未配置），缺省 PLUGIN_HOME/workspace。
+ * 前导 `~` / `~/...` 展开为家目录；`~user` 等其余写法按字面路径解析。
+ * `~/` 之后一律相对家目录：`~//etc` 得到 `<家目录>/etc`，而不是被 resolve 当成绝对路径 `/etc`。
  *
  * session 创建、路径白名单（send-file 工具与交付物投递）共用此解析，
  * 保证「agent 在哪写文件」与「白名单允许哪个目录」不漂移。
  */
 export function resolveAgentCwd(cwdConfig: string | undefined): string {
-  return cwdConfig ? resolve(cwdConfig) : resolve(PLUGIN_HOME, 'workspace');
+  const configured = cwdConfig?.trim();
+  if (!configured) return resolve(PLUGIN_HOME, 'workspace');
+  if (configured === '~') return homedir();
+  if (configured.startsWith('~/')) return resolve(homedir(), `./${configured.slice(2)}`);
+  return resolve(configured);
 }

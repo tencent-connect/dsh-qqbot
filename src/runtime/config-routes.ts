@@ -10,6 +10,7 @@
  * 认证由宿主在 handler 之前施加，本模块只做授权后的业务校验。
  */
 import type { Logger } from '../types.ts';
+import { isAbsolute } from 'node:path';
 import type { RpcMethodHandler, RpcResult } from '../rpc-carrier.ts';
 import { rpcFailure, rpcOk } from '../rpc-carrier.ts';
 import {
@@ -44,6 +45,7 @@ const EDITABLE_CONFIG_KEYS = new Set([
   'groupPrompt', 'directPrompt',
   'messageHandlingMode',
   'access',
+  'cwd',
 ]);
 
 /** 白名单键的子 Schema（服务端校验：客户端校验仅为体验） */
@@ -59,6 +61,7 @@ const EDITABLE_CONFIG_SCHEMAS: Record<string, (value: unknown) => unknown> = {
   directPrompt: stringSchema('directPrompt'),
   messageHandlingMode: messageHandlingModeSchema,
   access: (v) => AccessControlSchema(v as never),
+  cwd: cwdSchema,
 };
 
 function messageHandlingModeSchema(value: unknown): MessageHandlingMode {
@@ -66,6 +69,21 @@ function messageHandlingModeSchema(value: unknown): MessageHandlingMode {
     throw new TypeError(`messageHandlingMode 必须是 ${MESSAGE_HANDLING_MODES.join(' 或 ')}`);
   }
   return value as MessageHandlingMode;
+}
+
+/**
+ * cwd 校验：空串表示默认目录；其余必须是绝对路径，或以 `~` / `~/` 开头（使用时展开为家目录）。
+ * 相对路径会落在宿主进程的启动目录下，难以预期，故拒绝。
+ * 含控制字符的路径能通过路径校验，但创建目录时会失败，导致后续会话都无法建立，故一并拒绝。
+ */
+function cwdSchema(value: unknown): string {
+  if (typeof value !== 'string') throw new TypeError('cwd 必须是字符串');
+  const cwd = value.trim();
+  if (cwd.length > 4096) throw new TypeError('cwd 过长');
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(cwd)) throw new TypeError('cwd 不能包含控制字符');
+  if (cwd === '' || cwd === '~' || cwd.startsWith('~/') || isAbsolute(cwd)) return cwd;
+  throw new TypeError('cwd 必须是绝对路径或以 ~ 开头');
 }
 
 function booleanSchema(value: unknown, name: string): boolean {
@@ -120,7 +138,7 @@ export function createConfigRpcHandler(logger: Logger, options: ConfigRpcOptions
 }
 
 /**
- * 配置回显：当前生效配置（appSecret 剔除，cwd 等只读字段正常返回）。
+ * 配置回显：当前生效配置（appSecret 剔除）。
  */
 function handleConfigGet(options: ConfigRpcOptions): RpcResult {
   const current = options.currentConfig?.() ?? {};
@@ -146,14 +164,10 @@ function handleConfigSet(payload: Record<string, unknown>, options: ConfigRpcOpt
   )) {
     return rpcFailure('config/invalid', '配置保存必须携带预期账号，请刷新配置后重试。');
   }
-  // 白名单与凭据/只读字段拦截
+  // 白名单与凭据字段拦截
   for (const key of Object.keys(payload)) {
     if (key !== 'accessRevision' && key !== 'expectedAppId' && !EDITABLE_CONFIG_KEYS.has(key)) {
-      const reason = key === 'appId' || key === 'appSecret'
-        ? '凭据请使用绑定/更换/解绑功能'
-        : key === 'cwd'
-          ? 'cwd 为只读字段'
-          : '不支持的字段';
+      const reason = key === 'appId' || key === 'appSecret' ? '凭据请使用绑定/更换/解绑功能' : '不支持的字段';
       return rpcFailure('config/invalid', `${reason}: ${key}`);
     }
   }

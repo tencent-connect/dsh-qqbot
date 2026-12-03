@@ -28,7 +28,7 @@ export interface ConfigWire {
 }
 
 const EDITABLE_KEYS = ['access', 'requireMention', 'streaming', 'showToolResults', 'debug',
-  'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode'] as const;
+  'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode', 'cwd'] as const;
 const ACCESS_KEYS = ['c2cMode', 'c2cAllow', 'groupMode', 'groupAllow', 'commandMode'] as const;
 
 export const DEFAULT_ACCESS: AccessControlWire = {
@@ -41,15 +41,17 @@ function equal(a: unknown, b: unknown): boolean {
 
 /** Preserve raw textarea lines while editing; normalize only the submitted snapshot. */
 export function normalizeConfig(form: ConfigWire): ConfigWire {
-  if (form.access === undefined) return { ...form };
+  // 服务端保存前会去掉 cwd 首尾空白，这里同样处理，保证保存后的回读结果能与提交值对上。
+  const normalized: ConfigWire = form.cwd === undefined ? { ...form } : { ...form, cwd: form.cwd.trim() };
+  if (form.access === undefined) return normalized;
   const lines = (values: string[]): string[] => [...new Set(values.map((value) => value.trim()).filter(Boolean))];
   return {
-    ...form,
+    ...normalized,
     access: { ...form.access, c2cAllow: lines(form.access.c2cAllow), groupAllow: lines(form.access.groupAllow) },
   };
 }
 
-/** Build the writable difference without submitting account or working-directory fields. */
+/** Build the writable difference; account and unrecognized response fields are never submitted. */
 export function configPatch(baseline: ConfigWire, form: ConfigWire): Partial<ConfigWire> {
   const changed: Partial<ConfigWire> = {};
   for (const key of EDITABLE_KEYS) {
@@ -124,7 +126,7 @@ export function parseConfigDraft(value: unknown): ConfigDraft | undefined {
   const validConfig = (candidate: unknown): candidate is ConfigWire => {
     if (candidate === null || typeof candidate !== 'object') return false;
     const fields = candidate as Record<string, unknown>;
-    for (const key of ['appId', 'accessRevision', 'provider', 'model', 'preset', 'groupPrompt', 'directPrompt']) {
+    for (const key of ['appId', 'accessRevision', 'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'cwd']) {
       if (fields[key] !== undefined && typeof fields[key] !== 'string') return false;
     }
     for (const key of ['requireMention', 'streaming', 'showToolResults', 'debug']) {
