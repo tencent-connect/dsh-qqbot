@@ -32,3 +32,17 @@ export function resolveAgentCwd(cwdConfig: string | undefined): string {
   if (configured.startsWith('~/')) return resolve(homedir(), `./${configured.slice(2)}`);
   return resolve(configured);
 }
+
+/**
+ * 路径白名单根目录（sendFile.extraRoots）的解析 — 发送附件与交付物投递共用。
+ *
+ * `~` / `~/…` 展开为家目录（与 resolveAgentCwd 的写法约定一致）：调用方随后对根做 realpath，
+ * 字面的 `~` 解析不到，会让这条白名单静默失效。
+ * 其余写法（绝对路径、`~user` 等）按字面返回，不存在时由调用方按「该根无效」处理。
+ */
+export function resolveAllowedRoot(root: string): string {
+  const configured = root.trim();
+  if (configured === '~') return homedir();
+  if (configured.startsWith('~/')) return resolve(homedir(), `./${configured.slice(2)}`);
+  return configured;
+}

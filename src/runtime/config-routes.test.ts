@@ -61,6 +61,21 @@ describe('config rpc handler', () => {
     expect(JSON.stringify(result)).not.toMatch(/SECRET|retired\.example/);
   });
 
+  it('config.get：vision 与 sendFile 只回显设置页可编辑的子集', async () => {
+    const { call } = createHarness({
+      currentConfig: () => ({
+        appId: '102120114',
+        vision: { enabled: true, provider: 'pi-ai', model: 'qwen-vl-max', defaultPrompt: 'describe', maxBytes: 1, maxTokens: 2, timeoutMs: 3 },
+        sendFile: { restrictPaths: false, extraRoots: ['/srv/share'], sendPresentedFiles: false, maxFiles: 9 },
+      }),
+    });
+    const result = await call(CONFIG_METHODS.configGet);
+    const config = (result as { value: { config: Record<string, unknown> } }).value.config;
+    expect(config.vision).toEqual({ enabled: true, provider: 'pi-ai', model: 'qwen-vl-max' });
+    expect(config.sendFile).toEqual({ extraRoots: ['/srv/share'] });
+    expect(JSON.stringify(config)).not.toMatch(/defaultPrompt|maxBytes|restrictPaths|maxFiles/);
+  });
+
   it('rejects a previous account revision after credentials change even when the access settings match', async () => {
     profileDirState.dir = mkdtempSync(join(tmpdir(), 'qq-access-rebind-'));
     const initial = readProfileAccess(undefined);
@@ -221,6 +236,84 @@ describe('config rpc handler', () => {
     expect(onUpdateConfig).toHaveBeenCalledTimes(5);
   });
 
+  it('config.set：vision 接受提供方/模型并去首尾空白，与当前生效对象合并后保留未暴露的手写项', async () => {
+    // 生效配置随写入更新，模拟保存重载后新 fiber 读到的值
+    const current: Record<string, unknown> = { vision: { enabled: false, provider: '', model: '', defaultPrompt: 'my prompt', maxTokens: 4096 } };
+    const onUpdateConfig = vi.fn((patch: Record<string, unknown>) => {
+      Object.assign(current, patch);
+      return true;
+    });
+    const { call } = createHarness({ onUpdateConfig, currentConfig: () => current });
+    expect(await call(CONFIG_METHODS.configSet, { vision: { enabled: true, provider: ' pi-ai ', model: ' qwen-vl-max ' } })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({
+      vision: { enabled: true, provider: 'pi-ai', model: 'qwen-vl-max', defaultPrompt: 'my prompt', maxTokens: 4096 },
+    });
+    // 只改开关：provider / model 取当前生效值
+    expect(await call(CONFIG_METHODS.configSet, { vision: { enabled: false } })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ vision: { enabled: false, provider: 'pi-ai', model: 'qwen-vl-max', defaultPrompt: 'my prompt', maxTokens: 4096 } });
+    // 未提供 currentConfig（自定义写入路径）时只落子集
+    const bare = vi.fn(() => true);
+    const bareCall = createHarness({ onUpdateConfig: bare }).call;
+    expect(await bareCall(CONFIG_METHODS.configSet, { vision: { enabled: true, provider: 'a', model: 'b' } })).toMatchObject({ ok: true });
+    expect(bare).toHaveBeenLastCalledWith({ vision: { enabled: true, provider: 'a', model: 'b' } });
+  });
+
+  it('config.set：vision 启用时缺模型被拒绝，子集之外的键被拒绝', async () => {
+    const onUpdateConfig = vi.fn(() => true);
+    const { call } = createHarness({ onUpdateConfig });
+    for (const vision of [
+      { enabled: true, provider: '', model: '' },
+      { enabled: true, provider: 'pi-ai', model: '   ' },
+      { enabled: true, model: 'qwen-vl-max' },
+    ]) {
+      expect(await call(CONFIG_METHODS.configSet, { vision })).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('视觉模型') } });
+    }
+    for (const vision of [
+      { enabled: true, provider: 'pi-ai', model: 'qwen-vl-max', maxTokens: 99999 },
+      { enabled: 'yes', provider: 'pi-ai', model: 'qwen-vl-max' },
+      { provider: 42, model: 'qwen-vl-max' },
+      ['pi-ai', 'qwen-vl-max'],
+    ]) {
+      expect(await call(CONFIG_METHODS.configSet, { vision })).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('vision') } });
+    }
+    expect(onUpdateConfig).not.toHaveBeenCalled();
+  });
+
+  it('config.set：sendFile.extraRoots 去空白、丢弃空行、去重，并与当前生效对象合并', async () => {
+    const onUpdateConfig = vi.fn(() => true);
+    const { call } = createHarness({
+      onUpdateConfig,
+      currentConfig: () => ({ sendFile: { restrictPaths: false, extraRoots: [], sendPresentedFiles: false, maxFiles: 2 } }),
+    });
+    expect(await call(CONFIG_METHODS.configSet, {
+      sendFile: { extraRoots: [' /srv/share ', '', '~/projects', '/srv/share', '  ', '~'] },
+    })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({
+      sendFile: { restrictPaths: false, extraRoots: ['/srv/share', '~/projects', '~'], sendPresentedFiles: false, maxFiles: 2 },
+    });
+    // 清空：只落 extraRoots，其余手写项保留
+    expect(await call(CONFIG_METHODS.configSet, { sendFile: { extraRoots: [] } })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({
+      sendFile: { restrictPaths: false, extraRoots: [], sendPresentedFiles: false, maxFiles: 2 },
+    });
+  });
+
+  it('config.set：sendFile.extraRoots 的非法目录、超量与子集之外的键被拒绝', async () => {
+    const onUpdateConfig = vi.fn(() => true);
+    const { call } = createHarness({ onUpdateConfig });
+    for (const extraRoots of [
+      ['workspace'], ['./workspace'], ['../other'], ['~alice/work'], ['/etc/\0x'],
+      'not-an-array', [42],
+      Array.from({ length: 33 }, (_value, index) => `/srv/share-${index}`),
+    ]) {
+      expect(await call(CONFIG_METHODS.configSet, { sendFile: { extraRoots } })).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('sendFile') } });
+    }
+    expect(await call(CONFIG_METHODS.configSet, { sendFile: { extraRoots: [], restrictPaths: false } })).toMatchObject({
+      ok: false, error: { code: 'config/invalid', message: expect.stringContaining('sendFile') },
+    });
+    expect(onUpdateConfig).not.toHaveBeenCalled();
+  });
+
   it('config.set：未知/类型错误字段被 Schema 拒绝', async () => {
     const { call } = createHarness();
     expect(await call(CONFIG_METHODS.configSet, { maxQueue: 50 })).toMatchObject({ ok: false, error: { code: 'config/invalid' } });
@@ -289,5 +382,24 @@ describe('config rpc handler', () => {
         ],
       },
     });
+  });
+
+  it('model.catalog：透传模型的输入模态，供视觉模型下拉按图片能力排序', async () => {
+    const modelOptions = {
+      providers: () => [{ id: 'p', name: 'P' }],
+      presets: async () => [],
+      models: async () => [
+        { id: 'vl', name: 'VL', inputModalities: ['text', 'image'] },
+        { id: 'plain', name: 'Plain', inputModalities: ['text'] },
+        { id: 'unknown', name: 'Unknown' },
+      ],
+    };
+    const { call } = createHarness({ modelOptions });
+    const result = await call(CONFIG_METHODS.modelCatalog);
+    expect((result as { value: { providers: Array<{ models: Array<{ inputModalities?: string[] }> }> } }).value.providers[0]?.models).toEqual([
+      { id: 'vl', name: 'VL', inputModalities: ['text', 'image'] },
+      { id: 'plain', name: 'Plain', inputModalities: ['text'] },
+      { id: 'unknown', name: 'Unknown' },
+    ]);
   });
 });

@@ -14,6 +14,8 @@ export interface ModelOptionItem {
   description?: string;
   /** preset 不可加载时的原因（设置页置灰展示） */
   broken?: string;
+  /** 模型接受的输入模态；缺省表示宿主未声明（未知） */
+  inputModalities?: string[];
 }
 
 /** 设置页候选数据源 */
@@ -26,7 +28,7 @@ export interface ModelOptionsProvider {
 /** 宿主 llm 服务的最小接口（listProviders 同步，listModels 异步） */
 interface LlmServiceLike {
   listProviders(): Array<{ id: string; name: string } | string>;
-  listModels(provider: string): Promise<readonly { id: string; name?: string; description?: string }[]>;
+  listModels(provider: string): Promise<readonly { id: string; name?: string; description?: string; inputModalities?: readonly string[] }[]>;
 }
 
 /** 宿主 agentPresets 服务的最小接口 */
@@ -94,6 +96,7 @@ export function createModelOptionsProvider(ctx: Context, logger?: Logger): Model
           id: entry.id,
           name: entry.name ?? entry.id,
           ...(entry.description === undefined ? {} : { description: entry.description }),
+          ...(entry.inputModalities === undefined ? {} : { inputModalities: [...entry.inputModalities] }),
         }));
       } catch (err) {
         logger?.warn(`model options: listModels(${provider}) failed: ${err instanceof Error ? err.message : String(err)}`);

@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
+- **Configurable vision in settings**: a new "Vision" switch and "Vision model" dropdown pick a model as `provider/model`; candidates are grouped by provider like the model dropdown, with an image-support label on each model. Models outside the catalog can still be typed by hand.
+- **Configurable extra send directories in settings**: "Extra allowed directories" is a list you add to one entry at a time (press Enter to append, with inline format errors); directories are absolute or start with `~`, the bot can send files from them, and the remaining `sendFile` settings are left untouched.
 - **Editable working directory in settings**: "Agent working directory" can now be edited directly in settings, accepting an absolute path or one starting with `~`; leave it blank to use the default directory.
 - **Switchable message handling mode**: a new message handling mode dropdown in settings defaults to **queue** (new messages are handled after the current task finishes); switch to **interrupt** to have new messages injected into the running task immediately instead of queuing.
 - **One shared state across surfaces**: the settings section, main panel, and sidebar bind page share a single status poller — multiple open pages no longer issue duplicate requests, phases stay consistent across surfaces during hot-reload windows, and polling pauses while the page is hidden.

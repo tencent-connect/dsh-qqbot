@@ -39,11 +39,22 @@ export const CONFIG_METHODS = {
   modelCatalog: 'model.catalog',
 } as const;
 
+/** model.catalog 的单个模型条目 */
+export interface ModelCatalogModel {
+  id: string;
+  name: string;
+  /**
+   * 模型接受的输入模态（宿主词表：text / image）。
+   * 缺省表示宿主未声明（未知）；显式给出但不含 image 表示明确不支持。
+   */
+  inputModalities?: string[];
+}
+
 /** model.catalog 的单个提供方条目 */
 export interface ModelCatalogProvider {
   id: string;
   name: string;
-  models: Array<{ id: string; name: string }>;
+  models: ModelCatalogModel[];
 }
 
 /** model.catalog 的返回载荷：一次聚合全部提供方及其公开模型 */

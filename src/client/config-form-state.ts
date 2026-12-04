@@ -9,6 +9,18 @@ export interface AccessControlWire {
   groupAllow: string[];
 }
 
+/** 视觉理解在设置页可编辑的子集（服务端只回显并接受这三个键） */
+export interface VisionWire {
+  enabled: boolean;
+  provider: string;
+  model: string;
+}
+
+/** 附件发送在设置页可编辑的子集 */
+export interface SendFileWire {
+  extraRoots: string[];
+}
+
 /** Credential secrets are never included in the browser settings response. */
 export interface ConfigWire {
   accessRevision?: string;
@@ -25,15 +37,21 @@ export interface ConfigWire {
   messageHandlingMode?: MessageHandlingMode;
   access?: AccessControlWire;
   cwd?: string;
+  vision?: VisionWire;
+  sendFile?: SendFileWire;
 }
 
 const EDITABLE_KEYS = ['access', 'requireMention', 'streaming', 'showToolResults', 'debug',
-  'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode', 'cwd'] as const;
+  'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode', 'cwd',
+  'vision', 'sendFile'] as const;
 const ACCESS_KEYS = ['c2cMode', 'c2cAllow', 'groupMode', 'groupAllow', 'commandMode'] as const;
 
 export const DEFAULT_ACCESS: AccessControlWire = {
   c2cMode: 'open', c2cAllow: [], groupMode: 'open', groupAllow: [], commandMode: 'open',
 };
+
+/** 与 ConfigSchema 的 vision 默认值一致（未启用、未选模型） */
+export const DEFAULT_VISION: VisionWire = { enabled: false, provider: '', model: '' };
 
 function equal(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -43,12 +61,55 @@ function equal(a: unknown, b: unknown): boolean {
 export function normalizeConfig(form: ConfigWire): ConfigWire {
   // 服务端保存前会去掉 cwd 首尾空白，这里同样处理，保证保存后的回读结果能与提交值对上。
   const normalized: ConfigWire = form.cwd === undefined ? { ...form } : { ...form, cwd: form.cwd.trim() };
+  // 同理：服务端对 vision.provider/model 去空白，对 extraRoots 去空白、丢空行、去重
+  if (form.vision !== undefined) {
+    normalized.vision = { enabled: form.vision.enabled, provider: form.vision.provider.trim(), model: form.vision.model.trim() };
+  }
+  if (form.sendFile !== undefined) {
+    normalized.sendFile = { extraRoots: lines(form.sendFile.extraRoots) };
+  }
   if (form.access === undefined) return normalized;
-  const lines = (values: string[]): string[] => [...new Set(values.map((value) => value.trim()).filter(Boolean))];
   return {
     ...normalized,
     access: { ...form.access, c2cAllow: lines(form.access.c2cAllow), groupAllow: lines(form.access.groupAllow) },
   };
+}
+
+function lines(values: string[]): string[] {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+/** 与服务端一致：extraRoots 条目数上限 */
+export const MAX_EXTRA_ROOTS = 32;
+
+/**
+ * 单个目录的前端校验，规则与服务端一致：绝对路径，或以 `~` / `~/` 开头。
+ * 返回错误文案；合法返回 null。这里只为输入体验，服务端仍会独立校验。
+ */
+export function extraRootError(value: string): string | null {
+  const path = value.trim();
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(path)) return '目录不能包含控制字符';
+  if (path.length > 4096) return '目录过长';
+  if (path === '~' || path.startsWith('~/')) return null;
+  // 绝对路径：POSIX、Windows 盘符（X:\ 或 X:/）、UNC（\\server\share）
+  if (path.startsWith('/') || /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\')) return null;
+  return '请输入绝对路径，或以 ~ 开头（如 ~/projects）';
+}
+
+/** 追加一条目录：合法且未重复才加入，否则原样返回并给出错误文案 */
+export function addExtraRoot(list: readonly string[], value: string): { roots: string[]; error: string | null } {
+  const error = extraRootError(value);
+  if (error !== null) return { roots: [...list], error };
+  const path = value.trim();
+  if (list.includes(path)) return { roots: [...list], error: '该目录已在列表中' };
+  if (list.length >= MAX_EXTRA_ROOTS) return { roots: [...list], error: `最多添加 ${MAX_EXTRA_ROOTS} 个目录` };
+  return { roots: [...list, path], error: null };
+}
+
+/** 覆盖面过大的目录：整个家目录或根目录，其下所有文件都能被机器人读取并发送 */
+export function isBroadRoot(path: string): boolean {
+  return path === '~' || path === '/';
 }
 
 /** Build the writable difference; account and unrecognized response fields are never submitted. */
@@ -134,6 +195,19 @@ export function parseConfigDraft(value: unknown): ConfigDraft | undefined {
     }
     if (fields.messageHandlingMode !== undefined
       && !MESSAGE_HANDLING_MODES.includes(String(fields.messageHandlingMode) as MessageHandlingMode)) return false;
+    // 形态不符的嵌套对象直接丢弃草稿：normalizeConfig 依赖这些字段存在且类型正确
+    const vision = fields.vision;
+    if (vision !== undefined) {
+      if (vision === null || typeof vision !== 'object' || Array.isArray(vision)) return false;
+      const { enabled, provider, model } = vision as Partial<VisionWire>;
+      if (typeof enabled !== 'boolean' || typeof provider !== 'string' || typeof model !== 'string') return false;
+    }
+    const sendFile = fields.sendFile;
+    if (sendFile !== undefined) {
+      if (sendFile === null || typeof sendFile !== 'object' || Array.isArray(sendFile)) return false;
+      const { extraRoots } = sendFile as Partial<SendFileWire>;
+      if (!Array.isArray(extraRoots) || !extraRoots.every((entry: unknown) => typeof entry === 'string')) return false;
+    }
     if (fields.access !== undefined) {
       if (fields.access === null || typeof fields.access !== 'object') return false;
       const access = fields.access as Record<string, unknown>;
