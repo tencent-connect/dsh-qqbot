@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { configDraft, configPatch, isConfigDirty, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type ConfigWire } from './config-form-state.ts';
+import { addExtraRoot, configDraft, configPatch, extraRootError, isBroadRoot, isConfigDirty, MAX_EXTRA_ROOTS, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type ConfigWire } from './config-form-state.ts';
 
 function baseline(): ConfigWire {
   return {
@@ -149,5 +149,78 @@ describe('message-handling-mode drafts', () => {
     const base = baseline();
     expect(parseConfigDraft({ baseline: base, form: { ...base, messageHandlingMode: 'bogus' as never } })).toBeUndefined();
     expect(parseConfigDraft(configDraft(base, { ...base, messageHandlingMode: 'queue' }))?.form.messageHandlingMode).toBe('queue');
+  });
+});
+
+describe('vision and extra-root drafts', () => {
+  it('submits a vision edit and keeps it through a server refresh', () => {
+    const base: ConfigWire = { ...baseline(), vision: { enabled: false, provider: '', model: '' } };
+    const form: ConfigWire = { ...base, vision: { enabled: true, provider: 'pi-ai', model: 'qwen-vl-max' } };
+    expect(configPatch(base, form)).toEqual({ vision: { enabled: true, provider: 'pi-ai', model: 'qwen-vl-max' } });
+    const rebased = rebaseConfig(base, form, { ...base, cwd: '/new' });
+    expect(rebased.vision).toEqual({ enabled: true, provider: 'pi-ai', model: 'qwen-vl-max' });
+    expect(rebased.cwd).toBe('/new');
+    expect(configDraft(rebased, form).form.vision).toEqual(form.vision);
+  });
+
+  it('normalizes a vision reference like the server does, so the readback matches the submission', () => {
+    const base: ConfigWire = { ...baseline(), vision: { enabled: true, provider: 'pi-ai', model: 'qwen-vl-max' } };
+    const edited: ConfigWire = { ...base, vision: { enabled: true, provider: ' pi-ai ', model: ' qwen-vl-max ' } };
+    expect(normalizeConfig(edited).vision).toEqual(base.vision);
+    expect(configPatch(base, normalizeConfig(edited))).toEqual({});
+    // 编辑态保留原样，只有提交快照被规范化
+    expect(edited.vision?.model).toBe(' qwen-vl-max ');
+  });
+
+  it('normalizes extra roots (trim, drop blank lines, dedupe) and treats a cleared field as empty', () => {
+    const base: ConfigWire = { ...baseline(), sendFile: { extraRoots: [] } };
+    const edited: ConfigWire = { ...base, sendFile: { extraRoots: [' /srv/share ', '', '~/projects', '/srv/share', '  '] } };
+    expect(normalizeConfig(edited).sendFile).toEqual({ extraRoots: ['/srv/share', '~/projects'] });
+    expect(configPatch(base, { ...base, sendFile: { extraRoots: [] } })).toEqual({});
+    const rebased = rebaseConfig(base, edited, { ...base, sendFile: { extraRoots: ['/other'] } });
+    expect(rebased.sendFile).toEqual({ extraRoots: [' /srv/share ', '', '~/projects', '/srv/share', '  '] });
+  });
+
+  it('drops a stored draft whose nested settings are malformed', () => {
+    const base = baseline();
+    expect(parseConfigDraft({ baseline: base, form: { ...base, vision: { enabled: 'yes' } } })).toBeUndefined();
+    expect(parseConfigDraft({ baseline: base, form: { ...base, vision: ['pi-ai', 'vl'] } })).toBeUndefined();
+    expect(parseConfigDraft({ baseline: base, form: { ...base, sendFile: { extraRoots: '/srv/share' } } })).toBeUndefined();
+    expect(parseConfigDraft({ baseline: base, form: { ...base, sendFile: { extraRoots: [42] } } })).toBeUndefined();
+    const valid: ConfigWire = { ...base, vision: { enabled: true, provider: 'pi-ai', model: 'vl' }, sendFile: { extraRoots: ['/srv/share'] } };
+    expect(parseConfigDraft({ baseline: base, form: valid })?.form).toMatchObject({ vision: valid.vision, sendFile: valid.sendFile });
+  });
+});
+
+describe('extra-root input validation', () => {
+  it.each(['/srv/share', '~/projects', '~', 'C:\\Users\\me', 'D:/share', '\\\\server\\share'])('accepts %s like the server does', (path) => {
+    expect(extraRootError(path)).toBeNull();
+    expect(extraRootError(`  ${path}  `)).toBeNull();
+  });
+
+  it.each([
+    ['share', '绝对路径'],
+    ['./share', '绝对路径'],
+    ['../share', '绝对路径'],
+    ['~alice/work', '绝对路径'],
+    ['share\n/more', '控制字符'],
+  ])('rejects %j before it reaches the server', (path, fragment) => {
+    expect(extraRootError(path)).toContain(fragment);
+    expect(extraRootError('x'.repeat(4097))).toContain('过长');
+  });
+
+  it('appends a trimmed, unique entry and leaves the list untouched on error', () => {
+    expect(addExtraRoot([], ' /srv/share ')).toEqual({ roots: ['/srv/share'], error: null });
+    expect(addExtraRoot(['/srv/share'], '/srv/share')).toEqual({ roots: ['/srv/share'], error: '该目录已在列表中' });
+    expect(addExtraRoot(['/srv/share'], 'relative')).toEqual({ roots: ['/srv/share'], error: expect.stringContaining('绝对路径') });
+    const full = Array.from({ length: MAX_EXTRA_ROOTS }, (_value, index) => `/srv/${index}`);
+    expect(addExtraRoot(full, '/srv/new')).toEqual({ roots: full, error: '最多添加 32 个目录' });
+  });
+
+  it('flags only whole-home or root directories as overly broad', () => {
+    expect(isBroadRoot('~')).toBe(true);
+    expect(isBroadRoot('/')).toBe(true);
+    expect(isBroadRoot('~/projects')).toBe(false);
+    expect(isBroadRoot('/srv')).toBe(false);
   });
 });

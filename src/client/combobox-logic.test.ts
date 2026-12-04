@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { comboboxRows, filterComboboxOptions, moveHighlight, type ComboboxOption } from './combobox-logic.ts';
+import { chatModelOptions, comboboxRows, filterComboboxOptions, moveHighlight, visionCapabilityOf, visionModelOptions, type ComboboxOption } from './combobox-logic.ts';
 
 const OPTIONS: ComboboxOption[] = [
   { value: 'deepseek', label: 'DeepSeek' },
@@ -52,5 +52,49 @@ describe('combobox helpers', () => {
       .toEqual(['DeepSeek 账号', 'DeepSeek 账号', 'DeepSeek']);
     expect(comboboxRows(grouped, undefined, null).map(row => row.group))
       .toEqual(['DeepSeek 账号', 'DeepSeek 账号', 'DeepSeek', 'QQAI']);
+  });
+});
+
+describe('vision model candidates', () => {
+  const CATALOG = [
+    {
+      id: 'pi-ai', name: 'Pi AI', models: [
+        { id: 'deepseek-chat', name: 'DeepSeek Chat', inputModalities: ['text'] },
+        { id: 'qwen-vl-max', name: 'Qwen VL Max', inputModalities: ['text', 'image'] },
+        { id: 'custom-vl', name: 'Custom VL' },
+      ],
+    },
+    {
+      id: 'other', name: 'Other', models: [
+        { id: 'glm-v', name: 'GLM V', inputModalities: ['text', 'image'] },
+        { id: 'plain', name: 'Plain', inputModalities: ['text'] },
+      ],
+    },
+  ];
+
+  it('keeps the same provider grouping and catalog order as the chat model selector', () => {
+    const vision = visionModelOptions(CATALOG);
+    const chat = chatModelOptions(CATALOG);
+    expect(vision.map(row => row.value)).toEqual(chat.map(row => row.value));
+    expect(vision.map(row => row.group)).toEqual(['Pi AI', 'Pi AI', 'Pi AI', 'Other', 'Other']);
+    expect(chat[0]).toEqual({ value: 'pi-ai/deepseek-chat', label: 'DeepSeek Chat', hint: 'pi-ai/deepseek-chat', group: 'Pi AI' });
+  });
+
+  it('labels image support in the hint and never disables a catalog entry', () => {
+    const rows = visionModelOptions(CATALOG);
+    expect(rows[1]).toEqual({ value: 'pi-ai/qwen-vl-max', label: 'Qwen VL Max', hint: 'pi-ai/qwen-vl-max · 支持图片', group: 'Pi AI' });
+    expect(rows[2]?.hint).toBe('pi-ai/custom-vl');
+    expect(rows[0]?.hint).toBe('pi-ai/deepseek-chat · 不支持图片');
+    expect(rows.some(row => row.disabled === true)).toBe(false);
+    // 标注进入 hint 后可被输入过滤命中（「不支持图片」也含「支持图片」，按带分隔符的标注过滤）
+    expect(filterComboboxOptions(rows, '· 支持图片').map(row => row.value)).toEqual(['pi-ai/qwen-vl-max', 'other/glm-v']);
+  });
+
+  it('returns nothing for an empty catalog', () => {
+    expect(visionModelOptions([])).toEqual([]);
+    expect(chatModelOptions([])).toEqual([]);
+    expect(visionCapabilityOf(undefined)).toBe('unknown');
+    expect(visionCapabilityOf(['image'])).toBe('image');
+    expect(visionCapabilityOf([])).toBe('text');
   });
 });

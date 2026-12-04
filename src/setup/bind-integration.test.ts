@@ -160,11 +160,33 @@ describe('绑定链路 × 真实 persist 落盘（#53 回归）', () => {
     expectSharedPreserved(patchPath);
   });
 
+  it('配置保存（视觉理解 / 额外目录）：嵌套子集落盘，其他插件保留', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'im-qqbot-bind-nested-'));
+    patchPath = join(dir, 'cordis.patch.yml');
+    writeFileSync(patchPath, SHARED_PATCH, 'utf8');
+    profileDirState.dir = dir;
+
+    const call = createRealHandler(() => null);
+    const result = await call(CONFIG_METHODS.configSet, {
+      vision: { enabled: true, provider: 'pi-ai', model: 'qwen-vl-max' },
+      sendFile: { extraRoots: ['/srv/share', '~/projects'] },
+    });
+
+    expect(result.ok).toBe(true);
+    const after = readFileSync(patchPath, 'utf8');
+    for (const expected of ['enabled: true', 'provider: pi-ai', 'model: qwen-vl-max', 'extraRoots:', '- /srv/share', '- ~/projects']) {
+      expect(after).toContain(expected);
+    }
+    expectSharedPreserved(patchPath);
+  });
+
   it.each([
     ['凭据字段', { appId: 'hack', requireMention: false }],
     ['相对路径 cwd 字段', { cwd: './workspace' }],
     ['未知字段', { timeoutMs: 100 }],
     ['类型错误（requireMention 传字符串）', { requireMention: 'yes' }],
+    ['启用视觉理解但未选模型', { vision: { enabled: true, provider: '', model: '' } }],
+    ['额外目录为相对路径', { sendFile: { extraRoots: ['./share'] } }],
   ])('配置保存拒绝：%s → 错误结果且文件不变', async (_name, payload) => {
     dir = mkdtempSync(join(tmpdir(), 'im-qqbot-bind-rej-'));
     patchPath = join(dir, 'cordis.patch.yml');

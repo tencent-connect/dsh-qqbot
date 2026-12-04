@@ -14,10 +14,12 @@ import { Button, Input, Switch, SegmentedControl } from '@deepseek-ai/dsh-client
 
 import { rpcCall, RpcError } from './rpc.ts';
 import { CONFIG_METHODS, CONFIG_RPC_ENDPOINT, RPC_ERROR_CODES, type ModelCatalogResult } from '../shared/rpc-protocol.ts';
-import { configDraft, configPatch, DEFAULT_ACCESS, isConfigDirty, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type AccessControlWire, type ConfigDraft, type ConfigWire } from './config-form-state.ts';
+import { configDraft, configPatch, DEFAULT_ACCESS, DEFAULT_VISION, isConfigDirty, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type AccessControlWire, type ConfigDraft, type ConfigWire } from './config-form-state.ts';
 import type { MessageHandlingMode } from '../config.ts';
 import { SlashCommandList } from './slash-command-list.ts';
 import { ComboboxField, type ComboboxOption } from './combobox-field.ts';
+import { chatModelOptions, visionModelOptions } from './combobox-logic.ts';
+import { PathListField } from './path-list-field.ts';
 import type { SlashCommandDescriptor } from '../shared/command-protocol.ts';
 import { PairClaimPanel } from './qq-pairing.ts';
 import { useConfigPanelStyles } from './styles.ts';
@@ -149,6 +151,7 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
   const [modelChoices, setModelChoices] = useState<ComboboxOption[]>([]);
   const [modelChoicesLoading, setModelChoicesLoading] = useState(false);
   const [modelChoicesError, setModelChoicesError] = useState(false);
+  const [visionChoices, setVisionChoices] = useState<ComboboxOption[]>([]);
 
   // 预设候选来自宿主 agentPresets 服务；不可用时降级为手输
   useEffect(() => {
@@ -173,10 +176,12 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
   }, [bindPhase, appId]);
 
   // 模型候选：一次 RPC 取回全部提供方的公开模型（服务端聚合，避免 N 次往返），
-  // 合并成「提供方/模型」一项并按提供方分组；单个提供方失败只缺该组。
+  // 合并成「提供方/模型」一项并按提供方分组；对话模型与视觉模型共用同一套分组与顺序，
+  // 视觉模型只在次展示里多标注图片输入能力。单个提供方失败只缺该组。
   useEffect(() => {
     if (bindPhase !== 'bound') {
       setModelChoices([]);
+      setVisionChoices([]);
       setModelChoicesLoading(false);
       return;
     }
@@ -186,12 +191,8 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
     void rpcCall<ModelCatalogResult>(CONFIG_RPC_ENDPOINT, CONFIG_METHODS.modelCatalog, {}, 20_000, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
-        setModelChoices(result.providers.flatMap(provider => provider.models.map(model => ({
-          value: `${provider.id}/${model.id}`,
-          label: model.name,
-          hint: `${provider.id}/${model.id}`,
-          group: provider.name,
-        }))));
+        setModelChoices(chatModelOptions(result.providers));
+        setVisionChoices(visionModelOptions(result.providers));
       })
       .catch(() => { if (!controller.signal.aborted) setModelChoicesError(true); })
       .finally(() => { if (!controller.signal.aborted) setModelChoicesLoading(false); });
@@ -268,6 +269,15 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
     const current = draftRef.current;
     if (current === null) return;
     replaceDraft({ ...current, form: { ...current.form, ...parseModelRef(value) } });
+    setResult(null);
+  }, [replaceDraft]);
+
+  // 视觉模型同样是合并字段；只改 provider/model，开关保持原值
+  const applyVisionRef = useCallback((value: string): void => {
+    const current = draftRef.current;
+    if (current === null) return;
+    const vision = current.form.vision ?? DEFAULT_VISION;
+    replaceDraft({ ...current, form: { ...current.form, vision: { enabled: vision.enabled, ...parseModelRef(value) } } });
     setResult(null);
   }, [replaceDraft]);
 
@@ -351,6 +361,19 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
         : modelRefKnown
           ? '从候选选择，或直接输入「提供方/模型」；目录外的组合也可保存'
           : `当前值「${modelRef}」不在宿主公开目录中；目录仅供参考，仍可保存`;
+  const vision = form.vision ?? DEFAULT_VISION;
+  const visionRef = modelRefOf(vision);
+  // 视觉工具要求 provider 与 model 同时显式给出：只写模型 id（无斜杠）或只写提供方（尾部斜杠）都不完整
+  const visionRefComplete = visionRef.includes('/') && !visionRef.endsWith('/');
+  const visionHelp = !vision.enabled
+    ? '开启后可为机器人选择一个视觉模型，用于理解 QQ 消息里的图片。'
+    : modelChoicesError
+      ? '候选加载失败，可直接输入「提供方/模型」，如 pi-ai/qwen-vl-max'
+      : visionRef === ''
+        ? '按提供方分组选择视觉模型，次展示里标注了是否支持图片输入；也可直接输入「提供方/模型」，如 pi-ai/qwen-vl-max'
+        : visionRefComplete
+          ? '次展示里标注了模型是否支持图片输入；目录仅供参考，也可直接输入「提供方/模型」。'
+          : '视觉模型需要写成「提供方/模型」，如 pi-ai/qwen-vl-max';
   const access = form.access ?? DEFAULT_ACCESS;
   const message = busy ? '正在保存配置…' : result?.message ?? (dirty
     ? draftNotice ?? '有未保存修改。保存会重载插件，并中断正在运行的 QQ 任务。'
@@ -433,6 +456,31 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
         createElement('label', { className: 'imqb-cfg-label', htmlFor: `imqq-${key}` }, label),
         createElement('textarea', { id: `imqq-${key}`, className: 'imqb-cfg-textarea', value: form[key] ?? '', rows: 3,
           onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => patch(key, event.target.value) }))),
+      createElement('div', { className: 'imqb-cfg-group-title' }, '视觉理解'),
+      createElement('div', { className: 'imqb-cfg-field' },
+        createElement('div', { className: 'imqb-cfg-head' },
+          createElement('span', { className: 'imqb-cfg-label' }, '启用视觉理解'),
+          createElement(Switch, { label: '启用视觉理解', checked: vision.enabled,
+            onChange: (value: boolean) => patch('vision', { ...vision, enabled: value }) })),
+        createElement('p', { className: 'imqb-cfg-hint' }, '开启后机器人可以理解 QQ 消息里的图片，需配合下方选择的视觉模型。')),
+      createElement(ComboboxField, {
+        key: 'vision-model', id: 'imqq-vision-model', label: '视觉模型', value: visionRef,
+        placeholder: '提供方/模型，如 pi-ai/qwen-vl-max', options: visionChoices,
+        loading: modelChoicesLoading, disabled: busy || !vision.enabled,
+        help: visionHelp,
+        panelNotice: modelChoicesError ? '候选加载失败，可直接输入「提供方/模型」' : undefined,
+        onChange: applyVisionRef,
+      }),
+      createElement('div', { className: 'imqb-cfg-group-title' }, '附件发送'),
+      createElement(PathListField, {
+        id: 'imqq-extra-roots', label: '额外允许发送的目录',
+        values: form.sendFile?.extraRoots ?? [],
+        placeholder: '输入目录，如 /srv/share 或 ~/projects',
+        disabled: busy,
+        help: '机器人默认只能发送媒体目录与 Agent 工作目录下的文件。回车或点「添加」追加目录，支持绝对路径或以 ~ 开头；目录下的文件都可被机器人读取并发送到 QQ。',
+        broadWarning: '列表里有 ~ 或 / 这类覆盖面过大的目录，其下所有文件都能被机器人读取并发送，建议移除并改为更具体的目录。',
+        onChange: (extraRoots: string[]) => patch('sendFile', { extraRoots }),
+      }),
     ),
     createElement('div', { className: 'imqb-cfg-footer' },
       createElement('p', { className: `imqb-cfg-note${result === null ? '' : result.kind === 'failed' ? ' imqb-cfg-note--error' : ' imqb-cfg-note--ok'}`, role: result?.kind === 'failed' ? 'alert' : 'status', 'aria-live': 'polite' }, message),

@@ -160,6 +160,19 @@ const CONFIG_PANEL_CSS = `
 .imqb-cfg-note--ok { color: var(--dsw-alias-label-secondary); }
 /* cwd 输入框：路径用等宽字体 */
 .imqb-cfg-input { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+/* 目录清单：已添加项逐条展示，底部单行输入追加 */
+.imqb-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.imqb-listItem {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 10px;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-3);
+}
+.imqb-listItemPath { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+.imqb-listRemove { flex: none; }
+.imqb-listAdd { display: flex; align-items: center; gap: 8px; }
+.imqb-listInput { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.imqb-listError { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); }
+.imqb-cfg-form .imqb-listWarning { color: var(--dsw-alias-state-error-primary); }
 /* 组合框：输入框 + 候选面板（模型 / 预设） */
 .imqb-combo { position: relative; }
 .imqb-combo-input { width: 100%; }

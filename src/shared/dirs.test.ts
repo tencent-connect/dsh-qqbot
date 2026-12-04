@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
-import { resolveAgentCwd, resolvePluginHome } from './dirs.ts';
+import { resolveAgentCwd, resolveAllowedRoot, resolvePluginHome } from './dirs.ts';
 
 describe('plugin data root', () => {
   it('keeps the existing home when no separate data directory is requested', () => {
@@ -35,5 +35,19 @@ describe('legacy Agent working directory', () => {
     // `~/` 之后一律相对家目录，不会被当成绝对路径
     expect(resolveAgentCwd('~//etc')).toBe(resolve(home, 'etc'));
     expect(resolveAgentCwd('~alice/work')).toBe(resolve(process.cwd(), '~alice/work'));
+  });
+});
+
+describe('allowed roots for the send-file path allowlist', () => {
+  it('expands a leading ~ to the home directory', () => {
+    const home = homedir();
+    expect(resolveAllowedRoot('~')).toBe(home);
+    expect(resolveAllowedRoot('~/projects')).toBe(resolve(home, 'projects'));
+    expect(resolveAllowedRoot(' ~/projects ')).toBe(resolve(home, 'projects'));
+  });
+  it('keeps other spellings literal so a missing root still fails closed', () => {
+    expect(resolveAllowedRoot('/srv/share')).toBe('/srv/share');
+    expect(resolveAllowedRoot('~alice/work')).toBe('~alice/work');
+    expect(resolveAllowedRoot('./relative')).toBe('./relative');
   });
 });
