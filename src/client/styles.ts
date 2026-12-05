@@ -74,6 +74,30 @@ const BIND_PANEL_CSS = `
 }
 .imqb-status-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .imqb-status-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; }
+.imqb-status-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 网关连接状态：小圆点 + 状态词（在线时带延迟）；异常时下一行给次数/原因 */
+.imqb-conn {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.imqb-conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); }
+.imqb-conn--connected .imqb-conn-dot { background: var(--dsw-alias-state-success-primary); }
+.imqb-conn--connecting .imqb-conn-dot { background: var(--dsw-alias-state-warn-primary); }
+.imqb-conn--disconnected .imqb-conn-dot { background: var(--dsw-alias-state-error-primary); }
+.imqb-conn--connecting .imqb-conn-word { color: var(--dsw-alias-state-warn-primary); }
+.imqb-conn--disconnected .imqb-conn-word { color: var(--dsw-alias-state-error-primary); }
+.imqb-conn-detail { color: var(--dsw-alias-label-tertiary); }
+.imqb-conn-reason { color: var(--dsw-alias-state-warn-primary); overflow-wrap: anywhere; }
+.imqb-conn-reason--disconnected { color: var(--dsw-alias-state-error-primary); }
+/* 连接中 / 重连中让圆点呼吸，提示后台还在努力；离线与在线保持静止。遵循系统的减少动态设置 */
+@media (prefers-reduced-motion: no-preference) {
+  .imqb-conn--connecting .imqb-conn-dot { animation: imqb-conn-pulse 1.2s ease-in-out infinite; }
+}
+@keyframes imqb-conn-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .3; transform: scale(.75); }
+}
 /* 版本：卡片第一行靠右的独立元信息行（不与标题/操作区同排） */
 .imqb-version-row {
   flex: 1 1 100%; margin: 0; padding-top: 8px; text-align: right;

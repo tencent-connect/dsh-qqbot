@@ -31,6 +31,7 @@ import { ACCOUNT_RPC_ENDPOINT, CONFIG_RPC_ENDPOINT } from '../shared/rpc-protoco
 import { describeCommands } from '../commands/index.ts';
 import { setupMiddlewares } from './middleware-setup.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
+import type { ConnectionStatus } from './connection-status.ts';
 import { ensureVisionInputModal, registerDescribeImageTool } from '../media/vision-tool.ts';
 import { registerSendFileTool, type MediaSenderLike } from '../media/send-file-tool.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
@@ -55,6 +56,8 @@ export async function bootstrapGateway(
   agents: DshAgentRegistry,
   config: ImQQBotConfig,
   logger: Logger,
+  /** 连接状态持有者：由 fiber 创建并同时交给 bind 端点回显 */
+  connection?: ConnectionStatus,
 ): Promise<void> {
   const manager = new SessionManager(ctx, agents, config, logger);
 
@@ -84,6 +87,11 @@ export async function bootstrapGateway(
     logger,
   } as ConstructorParameters<typeof QQBot>[0]);
   logger.info(`QQBot SDK initialized (UA: ${userAgent})`);
+
+  // 状态迁移轨迹：排障时从日志即可还原断线/恢复时间线（设置页展示的连接详情见 connection-status.ts）
+  bot.on('connection', (state, previous) => {
+    logger.info(`gateway connection: ${previous} → ${state}`);
+  });
 
   // ── 中间件链 ──
   setupMiddlewares(bot, config, manager, logger);
@@ -181,20 +189,15 @@ export async function bootstrapGateway(
   });
 
   // 掉线可观测：willReconnect=false 表示不会再重连（随后 bot.start() 的 Promise 会失败）。
-  // disconnected 事件为 SDK 1.0.5+ 新增：旧版 handlers 表缺该键，bot.on 会抛
-  // TypeError（profiles 增量安装可能残留旧版 SDK）——降级为跳过监听而非崩溃
-  try {
-    bot.on('disconnected', (event: GatewayDisconnect) => {
-      const detail = `code=${event.code}${event.reason ? ` reason=${event.reason}` : ''}`;
-      if (event.willReconnect) {
-        logger.warn(`Bot disconnected (${detail}), reconnecting...`);
-      } else {
-        logger.error(`Bot disconnected permanently (${detail}), giving up`);
-      }
-    });
-  } catch (err) {
-    logger.warn(`qqbot-nodejs SDK 不支持 disconnected 事件（请升级 @tencent-connect/qqbot-nodejs 至 1.0.5+）: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  // 连接状态本身由 SDK 的 connectionState 维护，这里只负责日志。
+  bot.on('disconnected', (event: GatewayDisconnect) => {
+    const detail = `code=${event.code}${event.reason ? ` reason=${event.reason}` : ''}`;
+    if (event.willReconnect) {
+      logger.warn(`Bot disconnected (${detail}), reconnecting...`);
+    } else {
+      logger.error(`Bot disconnected permanently (${detail}), giving up`);
+    }
+  });
 
   bot.on('ready', () => {
     console.log(`[im-qqbot] Bot ready! appId=${config.appId}`);
@@ -216,8 +219,12 @@ export async function bootstrapGateway(
   (ctx as unknown as { effect(fn: () => (() => Promise<void>) | void, name?: string): void })
     .effect(() => {
       logger.info(`Starting bot (appId=${config.appId})`);
+      // 紧挨着 start()：两者之间没有 await，轮询不会读到「已 attach 但尚未启动」的 idle（否则会闪一下离线）
+      connection?.attach(bot);
       bot.start().catch((err: unknown) => {
         logger.error(`Bot start failed: ${err instanceof Error ? err.message : String(err)}`);
+        // 启动失败时 SDK 直接置为 disconnected 并抛错，不发 disconnected 事件：原因在这里补进设置页
+        connection?.recordStartFailure(err);
       });
 
       return async () => {
