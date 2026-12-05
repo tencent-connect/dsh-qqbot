@@ -540,6 +540,35 @@ export class SessionManager {
   }
 
   /** 获取或恢复或创建会话（get → resume → create）；同 key 并发合并为一次 */
+  /**
+   * 启动预热：把 prefs 里已绑定的会话恢复一遍。
+   *
+   * 出站地址可以由 deliveryAddress() 反查，但第三方插件（issue-watch、cron 等）是先用
+   * `ctx.agents.get(sessionId)` 找活 agent 的，重启后那张表是空的，它们连注入这一步都
+   * 走不到，只能把消息压在自己的队列里等下一次入站。这里在插件激活时主动 getOrCreate，
+   * 把 ctx.agents 与 sessions 两张表一起补齐，不再要求用户先发一条消息。
+   *
+   * 串行执行、单个失败只 warn，不影响其余绑定。只恢复不新建：openSession 里的
+   * mayCreateAfterResumeFailure 会在磁盘会话仍在时拒绝 create。已有活 record 的 key
+   * 直接跳过，热重载不会重复 resume。
+   */
+  async warmupBoundSessions(): Promise<void> {
+    for (const [key, sessionId] of this.modelResolver.listSessionIds()) {
+      const parsed = this.parseSessionKey(key);
+      if (parsed === undefined) continue;
+      const { scope, peerId } = parsed;
+      if (this.getSessionRecord(scope, peerId) !== undefined) continue;
+      try {
+        // senderId 在 c2c 下就是 peerId；group 下没有入站发言人，先用 peerId 占位。
+        // msgId 缺失时 resolveReplyTarget 会降级为主动推送。
+        await this.getOrCreate(scope, peerId, peerId, { scope, targetId: peerId });
+        this.logger.info(`warmup: restored ${key} -> ${sessionId}`);
+      } catch (err) {
+        this.logger.warn(`warmup: skip ${key}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   async getOrCreate(
     scope: ChatScope,
     peerId: string,
