@@ -3,8 +3,8 @@
  * bind.manual：结果解包、服务端失败与网络失败的错误回传。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { submitManualCredentials } from './bind-page.ts';
-import { BIND_METHODS, BIND_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
+import { fetchPrivateChatMode, submitManualCredentials } from './bind-page.ts';
+import { BIND_METHODS, BIND_RPC_ENDPOINT, CONFIG_METHODS, CONFIG_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
 import { RpcError, type RpcResultLike } from './rpc.ts';
 
 const rpcState = vi.hoisted(() => ({ result: { ok: true, value: {} as unknown } as RpcResultLike }));
@@ -51,5 +51,26 @@ describe('manual credential submission (rpc)', () => {
 
     await expect(submitManualCredentials('test-app', 'test-secret'))
       .resolves.toEqual({ ok: false, error: '网络不可用' });
+  });
+});
+
+describe('private chat mode lookup (rpc)', () => {
+  it('reads the private chat mode from the config echo', async () => {
+    rpcState.result = { ok: true, value: { config: { access: { c2cMode: 'allowlist', c2cAllow: ['owner'] } } } };
+
+    await expect(fetchPrivateChatMode()).resolves.toBe('allowlist');
+    const { rpcCall } = await import('./rpc.ts');
+    expect(rpcCall).toHaveBeenCalledWith(CONFIG_RPC_ENDPOINT, CONFIG_METHODS.configGet, {});
+  });
+
+  it('treats a failed or malformed read as unknown so the form still prompts', async () => {
+    rpcState.result = { ok: false, error: { code: 'config/unreadable', message: '无法读取访问设置' } };
+    await expect(fetchPrivateChatMode()).resolves.toBe('unknown');
+
+    rpcState.result = { ok: true, value: { config: { access: { c2cMode: 'everyone' } } } };
+    await expect(fetchPrivateChatMode()).resolves.toBe('unknown');
+
+    rpcState.result = { ok: true, value: {} };
+    await expect(fetchPrivateChatMode()).resolves.toBe('unknown');
   });
 });

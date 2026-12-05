@@ -11,10 +11,10 @@
  * 主面板）。运行时仅依赖 react（dsh 客户端平台种子表提供）；宿主通信走
  * 同源 fetch，Desktop 下由壳的 IPC 桥自动附加 Host 认证转发。
  */
-import { createElement, useCallback, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { createElement, Fragment, useCallback, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import type { BindStateWire, BotConnectionInfo } from '../shared/bind-protocol.ts';
 import { connectionDisplay } from './connection-view.ts';
-import { BIND_METHODS, BIND_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
+import { BIND_METHODS, BIND_RPC_ENDPOINT, CONFIG_METHODS, CONFIG_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
 import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { rpcCall } from './rpc.ts';
 import { PLUGIN_VERSION } from './plugin-version.ts';
@@ -42,6 +42,23 @@ export async function submitManualCredentials(appId: string, appSecret: string):
   }
 }
 
+/** 保存后生效的私聊访问模式；读取失败或形态不符时为 unknown */
+export type PrivateChatMode = 'open' | 'allowlist' | 'disabled' | 'unknown';
+
+/**
+ * 读取当前私聊访问模式（经配置端点回显，未绑定与已绑定 fiber 均提供该端点）。
+ * 手动填写不改动访问配置，所以当前模式就是保存后生效的模式。
+ */
+export async function fetchPrivateChatMode(): Promise<PrivateChatMode> {
+  try {
+    const body = await rpcCall<{ config?: { access?: { c2cMode?: unknown } } }>(CONFIG_RPC_ENDPOINT, CONFIG_METHODS.configGet, {});
+    const mode = body.config?.access?.c2cMode;
+    return mode === 'open' || mode === 'allowlist' || mode === 'disabled' ? mode : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 /**
  * 手动凭据表单（填写 / 更换共用）。
  *
@@ -54,10 +71,9 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
   const [appSecret, setAppSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ManualResult | null>(null);
+  const [confirmOpenPrivateChat, setConfirmOpenPrivateChat] = useState(false);
 
-  const submit = useCallback((event: FormEvent): void => {
-    event.preventDefault();
-    if (busy) return;
+  const save = useCallback((): void => {
     const trimmedId = appId.trim();
     const trimmedSecret = appSecret.trim();
     if (trimmedId.length === 0 || trimmedSecret.length === 0) {
@@ -74,7 +90,28 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
       }
       setBusy(false);
     });
-  }, [appId, appSecret, busy, recheck]);
+  }, [appId, appSecret, recheck]);
+
+  const submit = useCallback((event: FormEvent): void => {
+    event.preventDefault();
+    if (busy || confirmOpenPrivateChat) return;
+    if (appId.trim().length === 0 || appSecret.trim().length === 0) {
+      setResult({ ok: false, error: '请填写 AppID 和 AppSecret。' });
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    // 手动填写不会像扫码那样把操作者写进私聊白名单：私聊为开放模式时先二次提醒。
+    // 读取失败按开放处理（访问模式的默认值就是开放），宁可多提醒一次。
+    void fetchPrivateChatMode().then((mode) => {
+      if (mode === 'open' || mode === 'unknown') {
+        setConfirmOpenPrivateChat(true);
+        setBusy(false);
+        return;
+      }
+      save();
+    });
+  }, [appId, appSecret, busy, confirmOpenPrivateChat, save]);
 
   const saveButton = createElement(Button, {
     key: 'save', variant: 'primary', size: 'sm', type: 'submit', form: formId,
@@ -122,8 +159,19 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
     onCancel ? null : saveButton,
   );
 
-  if (!onCancel) return content;
-  return createElement(Modal, {
+  const openPrivateChatModal = confirmOpenPrivateChat
+    ? createElement(Modal, {
+      open: true, title: '私聊将对所有人开放', closeLabel: '关闭',
+      description: '保存后，任何 QQ 用户都可以直接私聊这台机器人并使用 Agent。如果只想让自己或指定的人使用，建议改用扫码绑定（会自动将扫码者加入私聊白名单），或在保存后前往设置页，将「私聊」切换为「白名单」。',
+      onClose: () => { if (!busy) setConfirmOpenPrivateChat(false); },
+      footer: createElement('div', { className: 'imqb-row' },
+        createElement(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: () => { setConfirmOpenPrivateChat(false); } }, '取消'),
+        createElement(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => { setConfirmOpenPrivateChat(false); save(); } }, '继续保存')),
+    })
+    : null;
+
+  if (!onCancel) return createElement(Fragment, null, content, openPrivateChatModal);
+  return createElement(Fragment, null, createElement(Modal, {
     open: true, title: '更换凭据', closeLabel: '关闭更换凭据',
     className: 'imqb-credentialsModal',
     description: '填写 QQ 机器人凭据，保存后将重新连接。已有 AppSecret 不会回显。',
@@ -135,7 +183,7 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
         createElement(Button, { key: 'cancel', type: 'button', variant: 'outline', size: 'sm', disabled: busy, onClick: onCancel }, '取消'),
         saveButton,
       ],
-  });
+  }), openPrivateChatModal);
 }
 
 /** QQ 机器人 logo 路径（assets/icons/qqbot_logo.svg，内嵌以保持 bundle 自包含） */
