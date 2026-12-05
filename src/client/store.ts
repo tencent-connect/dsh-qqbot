@@ -19,19 +19,35 @@ export interface BindSnapshot {
   readonly state: BindStateWire | null;
   readonly gone: boolean;
   readonly error: string | null;
+  /** 浏览器报告本机断网：状态点据此立即显示异常，不等 SDK 心跳超时 */
+  readonly offline: boolean;
 }
 
 /** 活跃轮询间隔（毫秒） / 失败退避 / saving 快轮询 / bound 稳定态降频 */
 const ACTIVE_POLL_MS = 2000;
 const RETRY_POLL_MS = 3000;
 const SAVING_POLL_MS = 500;
-const BOUND_POLL_MS = 30_000;
+/**
+ * bound 且网关在线时的降频间隔。状态点是否可信取决于它能多快反映掉线：
+ * SDK 的僵尸检测本身要等心跳无应答，这里再叠一个轮询间隔；这是个本地 RPC，
+ * 取 10 秒既比原来的 30 秒及时，又比 2 秒节拍省得多。
+ */
+const BOUND_POLL_MS = 10_000;
+/** 网关连接中 / 重连中 / 离线时的节拍：尽快反映恢复 */
+const CONNECTION_POLL_MS = 2000;
 /** recheck 后的快速收敛窗口：解绑等动作改变的是服务端状态（经 HMR
  * 异步生效），窗口期内强制快轮询直到相位真正变化 */
 const URGENT_WINDOW_MS = 15_000;
 
 const listeners = new Set<() => void>();
-let snapshot: BindSnapshot = { state: null, gone: false, error: null };
+
+/** 浏览器是否报告本机断网；没有 navigator（测试 / 非浏览器环境）时视为在线 */
+function browserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+let offline = browserOffline();
+let snapshot: BindSnapshot = { state: null, gone: false, error: null, offline };
 
 // 轮询器内部状态（仅 listeners 非空时有意义）
 let running = false;
@@ -59,7 +75,8 @@ function sameWire(a: BindStateWire | null, b: BindStateWire | null): boolean {
     }
     case 'bound': {
       const other = b as Extract<BindStateWire, { phase: 'bound' }>;
-      return a.appId === other.appId;
+      // 连接详情由服务端按固定键序构造，序列化比较即可；延迟每次心跳都会变，变了就要刷新展示
+      return a.appId === other.appId && JSON.stringify(a.connection) === JSON.stringify(other.connection);
     }
     default:
       return true;
@@ -68,14 +85,18 @@ function sameWire(a: BindStateWire | null, b: BindStateWire | null): boolean {
 
 function publish(next: BindStateWire | null, gone: boolean, error: string | null): void {
   const state = sameWire(snapshot.state, next) ? snapshot.state : next;
-  if (state === snapshot.state && gone === snapshot.gone && error === snapshot.error) return;
-  snapshot = { state, gone, error };
+  if (state === snapshot.state && gone === snapshot.gone && error === snapshot.error && offline === snapshot.offline) return;
+  snapshot = { state, gone, error, offline };
   for (const listener of listeners) listener();
 }
 
-function intervalFor(phase: BindStateWire['phase'] | undefined): number {
-  const base = phase === 'saving' ? SAVING_POLL_MS
-    : phase === 'bound' ? BOUND_POLL_MS
+function intervalFor(state: BindStateWire | null | undefined): number {
+  // 旧服务端不带 connection：按在线处理
+  const connection = state?.phase === 'bound' ? state.connection?.state : undefined;
+  const base = state?.phase === 'saving' ? SAVING_POLL_MS
+    : state?.phase === 'bound'
+      // 在线时降频；连接中/重连中/离线时快轮询，让状态点及时跟上
+      ? (connection === undefined || connection === 'connected' ? BOUND_POLL_MS : CONNECTION_POLL_MS)
       : ACTIVE_POLL_MS;
   return Date.now() < urgentUntil ? Math.min(base, ACTIVE_POLL_MS) : base;
 }
@@ -89,15 +110,63 @@ function pageVisible(): boolean {
   return typeof document === 'undefined' || !document.hidden;
 }
 
+/** 页面重新可见时立即拉一次：隐藏期间不请求，快照可能已落后一个节拍 */
+function onVisibilityChange(): void {
+  if (!pageVisible() || listeners.size === 0 || running) return;
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  void tick();
+}
+
+let visibilityWatched = false;
+function watchVisibility(): void {
+  if (visibilityWatched || typeof document === 'undefined') return;
+  visibilityWatched = true;
+  document.addEventListener('visibilitychange', onVisibilityChange);
+}
+
+let networkWatched = false;
+
+/** 断网立即发布；恢复则重置节拍并立即拉一次 */
+function onNetworkChange(): void {
+  const next = browserOffline();
+  if (next === offline) return;
+  offline = next;
+  if (!next) {
+    recheckBindState();
+    return;
+  }
+  publish(snapshot.state, snapshot.gone, snapshot.error);
+}
+
+/** 与轮询器同生命周期：首个订阅者挂监听，最后一个退订摘掉 */
+function watchNetwork(): void {
+  if (networkWatched || typeof globalThis.addEventListener !== 'function') return;
+  networkWatched = true;
+  globalThis.addEventListener('online', onNetworkChange);
+  globalThis.addEventListener('offline', onNetworkChange);
+}
+
+function unwatchNetwork(): void {
+  if (!networkWatched || typeof globalThis.removeEventListener !== 'function') return;
+  networkWatched = false;
+  globalThis.removeEventListener('online', onNetworkChange);
+  globalThis.removeEventListener('offline', onNetworkChange);
+}
+
 async function tick(): Promise<void> {
   if (running || listeners.size === 0) return;
   running = true;
+  // 事件之外再对齐一次：后台加载等场景可能收不到事件
+  offline = browserOffline();
   const myGeneration = generation;
   const alive = (): boolean => myGeneration === generation && listeners.size > 0;
   try {
     // 页面隐藏时跳过请求，按当前相位节拍重排（避免 hidden 下 2s 空转）
     if (!pageVisible()) {
-      schedule(Math.max(intervalFor(snapshot.state?.phase), ACTIVE_POLL_MS));
+      schedule(Math.max(intervalFor(snapshot.state), ACTIVE_POLL_MS));
       return;
     }
     const request = new AbortController();
@@ -106,7 +175,7 @@ async function tick(): Promise<void> {
     if (!alive()) return;
     sawRoute = true;
     publish(body, false, null);
-    schedule(intervalFor(body.phase));
+    schedule(intervalFor(body));
     return;
   } catch (cause) {
     if (alive()) {
@@ -152,13 +221,18 @@ function stopPoller(): void {
   restartAfterFlight = false;
   sawRoute = false;
   urgentUntil = 0;
+  unwatchNetwork();
   publish(null, false, null);
 }
 
 /** 订阅绑定状态：首个订阅启动轮询器，最后一个退订停止。 */
 export function subscribeBindStore(listener: () => void): () => void {
   listeners.add(listener);
-  if (listeners.size === 1) startPoller();
+  if (listeners.size === 1) {
+    watchVisibility();
+    watchNetwork();
+    startPoller();
+  }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) stopPoller();
@@ -172,7 +246,7 @@ export function getBindSnapshot(): BindSnapshot {
 
 /**
  * 立即重置轮询节拍：废弃当前计时器，在飞请求作废，进入快速收敛窗口。
- * 解绑/保存凭据等动作后调用，让新相位尽快可见（bound 30s 降频下尤其关键）。
+ * 解绑/保存凭据等动作后调用，让新相位尽快可见（bound 在线降频下尤其关键）。
  */
 export function recheckBindState(): void {
   if (listeners.size === 0) return;

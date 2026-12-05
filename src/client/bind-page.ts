@@ -12,7 +12,8 @@
  * 同源 fetch，Desktop 下由壳的 IPC 桥自动附加 Host 认证转发。
  */
 import { createElement, useCallback, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import type { BindStateWire } from '../shared/bind-protocol.ts';
+import type { BindStateWire, BotConnectionInfo } from '../shared/bind-protocol.ts';
+import { connectionDisplay } from './connection-view.ts';
 import { BIND_METHODS, BIND_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
 import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { rpcCall } from './rpc.ts';
@@ -150,8 +151,16 @@ function QqBotIcon({ size = 28 }: { size?: number }): ReactNode {
     createElement('path', { d: QQ_BOT_LOGO_PATH, fill: 'currentColor' }),
   );
 }
-/** 已绑定视图：回显 appId + 更换凭据 / 解绑入口 */
-function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): ReactNode {
+
+/** 已绑定视图：回显 appId 与网关连接状态 + 更换凭据 / 解绑入口 */
+function BoundView({ appId, connection, offline, recheck }: {
+  appId: string;
+  connection?: BotConnectionInfo;
+  /** 本机断网：状态点立即显示异常 */
+  offline: boolean;
+  recheck: () => void;
+}): ReactNode {
+  const conn = connectionDisplay(connection, offline);
   const [editing, setEditing] = useState(false);
   const [confirmUnbind, setConfirmUnbind] = useState(false);
   const [unbindResult, setUnbindResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -166,7 +175,7 @@ function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): 
       .then((body) => {
         if (body.ok === true) {
           setUnbindResult({ ok: true, message: body.message ?? '已解绑，插件将重载并重新进入绑定流程' });
-          // bound 态轮询已降频到 30s：立即重置节拍，让 waiting（二维码）
+          // bound 态在线时轮询已降频：立即重置节拍，让 waiting（二维码）
           // 尽快出现而不是等下一个 30s 周期
           recheck();
           return;
@@ -206,13 +215,31 @@ function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): 
       createElement('div', { className: 'imqb-status-row' },
         createElement(QqBotIcon, { size: 28 }),
         createElement('div', { className: 'imqb-status-meta' },
-          createElement('p', { className: 'imqb-status-title' }, '凭据已保存'),
+          createElement('div', { className: 'imqb-status-heading' },
+            createElement('p', { className: 'imqb-status-title' }, '已绑定'),
+            conn === undefined
+              ? null
+              // 状态词单独放在 live region 里：只在状态变化时被读屏播报；
+              // 延迟随心跳变化，放在 live region 之外
+              : createElement('span', { className: `imqb-conn imqb-conn--${conn.tone}`, title: conn.label },
+                createElement('span', { className: 'imqb-conn-dot', 'aria-hidden': 'true' }),
+                createElement('span', { className: 'imqb-conn-word', role: 'status' }, conn.word),
+                conn.tone === 'connected' && conn.detail !== '' ? createElement('span', { className: 'imqb-conn-detail' }, conn.detail) : null,
+              ),
+          ),
           createElement('p', { className: 'imqb-status-sub imqb-mono' }, `AppID ${appId}`),
+          // 异常时的补充信息（第几次重连、原因）单独成行，不挤占标题行
+          conn !== undefined && conn.tone !== 'connected' && conn.detail !== ''
+            ? createElement('p', { className: `imqb-status-sub imqb-conn-reason imqb-conn-reason--${conn.tone}`, title: conn.label }, conn.detail)
+            : null,
         ),
       ),
       createElement('div', { className: 'imqb-status-actions' },
         createElement(Button, { type: 'button', variant: 'outline', size: 'sm', disabled: busy, onClick: () => { setEditing(true); } }, '更换凭据'),
-        createElement(Button, { type: 'button', variant: 'outline', size: 'sm', className: 'imqb-danger', disabled: busy, onClick: () => setConfirmUnbind(true) }, busy ? '正在解绑…' : '解绑'),
+        // 凭据失效：平台已明确拒绝，直接升级为「解绑并重新扫码」，不再二次确认
+        conn?.rebind
+          ? createElement(Button, { type: 'button', variant: 'primary', size: 'sm', disabled: busy, onClick: unbind }, busy ? '正在解绑…' : '解绑并重新扫码')
+          : createElement(Button, { type: 'button', variant: 'outline', size: 'sm', className: 'imqb-danger', disabled: busy, onClick: () => setConfirmUnbind(true) }, busy ? '正在解绑…' : '解绑'),
       ),
     ),
     unbindResult !== null && !unbindResult.ok
@@ -283,7 +310,7 @@ function FailedView({ reason, recheck }: { reason: string; recheck: () => void }
 /** 依据宿主相位渲染面板主体（状态来自共享 store，全插件单一轮询器） */
 export function BindPanelBody(): ReactNode {
   useBindPanelStyles();
-  const { state, gone, error } = useBindState();
+  const { state, gone, error, offline } = useBindState();
   const recheck = recheckBindState;
   // 扫码成功的连接过渡场景需要保留最后一帧二维码：waiting 相位持续记录，
   // bound 后清空（避免下次解绑重绑时旧码闪现）
@@ -341,7 +368,13 @@ export function BindPanelBody(): ReactNode {
   }
 
   if (state.phase === 'bound') {
-    return createElement(BoundView, { key: state.appId, appId: state.appId, recheck });
+    return createElement(BoundView, {
+      key: state.appId,
+      appId: state.appId,
+      connection: state.connection,
+      offline,
+      recheck,
+    });
   }
 
   return createElement(UnboundView, { state, recheck });

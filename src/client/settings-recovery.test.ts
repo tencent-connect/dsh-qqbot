@@ -142,7 +142,7 @@ afterEach(() => {
 describe('QQ settings recovery', () => {
   it('gives configuration and its nested lists a new identity on bound account changes', () => {
     const panel = (appId: string) => {
-      active.bind = { state: { phase: 'bound', appId }, gone: false, error: null };
+      active.bind = { state: { phase: 'bound', appId }, gone: false, error: null, offline: false };
       const view = QQBotView() as ReactElement<{ children: ReactElement[] }>;
       return view.props.children[1]!;
     };

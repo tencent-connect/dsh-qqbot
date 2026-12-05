@@ -14,6 +14,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
+import type { BotConnectionInfo } from '../shared/bind-protocol.ts';
 import { BindingService } from './binding-service.ts';
 import { createBindRpcHandler } from './bind-routes.ts';
 import { createConfigRpcHandler } from '../runtime/config-routes.ts';
@@ -113,9 +114,15 @@ export async function ensureCredentials(
  * 保存后触发 HMR 重载、新 fiber 以新凭据重启网关。配置端点
  * （config.get/set + 候选数据）由 bootstrapGateway 注册（需要 manager）。
  */
-export function registerBoundCredentialRoutes(ctx: Context, logger: Logger, appId: string): void {
+export function registerBoundCredentialRoutes(
+  ctx: Context,
+  logger: Logger,
+  appId: string,
+  connection?: { get: () => BotConnectionInfo },
+): void {
   registerPluginRpc(ctx, BIND_RPC_ENDPOINT, createBindRpcHandler(null, logger, {
     boundAppId: () => appId,
+    ...(connection === undefined ? {} : { connection: connection.get }),
     onManualCredentials: (credentials) => persistCredentials(credentials, logger),
   }));
 }

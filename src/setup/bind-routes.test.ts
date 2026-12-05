@@ -76,6 +76,20 @@ describe('bind-rpc handler', () => {
     expect(service.wireState).not.toHaveBeenCalled();
   });
 
+  it('state（bound）：注入连接详情时原样随 wire 回显，未注入时不带 connection 字段', async () => {
+    const connection = { state: 'connected' as const, since: 1_700_000_000_000, ping: 42 };
+    const { call } = createHarness({ boundAppId: () => '102120114', connection: () => connection });
+    expect(await call(BIND_METHODS.state)).toEqual({
+      ok: true,
+      value: { phase: 'bound', appId: '102120114', connection },
+    });
+    const bare = createHarness({ boundAppId: () => '102120114' });
+    expect(await bare.call(BIND_METHODS.state)).toEqual({
+      ok: true,
+      value: { phase: 'bound', appId: '102120114' },
+    });
+  });
+
   it('refresh：调用 service.refresh 并返回 starting', async () => {
     const { call, service } = createHarness();
     expect(await call(BIND_METHODS.refresh)).toEqual({ ok: true, value: { phase: 'starting' } });

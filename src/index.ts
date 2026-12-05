@@ -8,6 +8,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type ImQQBotConfig } from './config.ts';
 import { bootstrapGateway } from './gateway/index.ts';
+import { createConnectionStatus } from './gateway/connection-status.ts';
 import type { DshAgentRegistry } from './session/index.ts';
 import { getProfileDir, resolveEnv } from './shared/index.ts';
 import { ensureCredentials, persistCredentialsToProfile, registerBoundCredentialRoutes } from './setup/index.ts';
@@ -73,10 +74,12 @@ export async function apply(ctx: Context, config: ImQQBotConfig): Promise<void> 
     return;
   }
 
-  // 已绑定：注册常驻路由（状态回显 + 手动编辑/更换凭据 + 配置编辑）
-  registerBoundCredentialRoutes(ctx, logger, appId);
+  // 已绑定：注册常驻路由（状态回显 + 手动编辑/更换凭据 + 配置编辑）。
+  // 连接详情直读 SDK 的 connectionState（见 gateway/connection-status.ts），设置页据此显示状态点。
+  const connection = createConnectionStatus();
+  registerBoundCredentialRoutes(ctx, logger, appId, connection);
 
   const resolvedConfig: ImQQBotConfig = { ...config, appId, appSecret };
 
-  await bootstrapGateway(ctx, agents, resolvedConfig, logger);
+  await bootstrapGateway(ctx, agents, resolvedConfig, logger, connection);
 }

@@ -18,7 +18,7 @@ import {
 } from './persist.ts';
 import { getProfileDir } from '../shared/index.ts';
 import { BIND_METHODS, RPC_ERROR_CODES } from '../shared/rpc-protocol.ts';
-import type { BindStateWire } from '../shared/bind-protocol.ts';
+import type { BindStateWire, BotConnectionInfo } from '../shared/bind-protocol.ts';
 
 /** 手动凭据提交的处理结果 */
 export interface ManualSubmitResult {
@@ -51,6 +51,11 @@ export interface BindRpcOptions {
    * 未绑定态调用返回 not-bound 错误，不触达本回调。
    */
   onUnbind?: () => UnbindResult;
+  /**
+   * 已绑定态：返回网关（QQ WebSocket）连接详情（状态、起点、延迟、重连次数、原因）。
+   * 缺省时不带 connection 字段，客户端不展示状态点。
+   */
+  connection?: () => BotConnectionInfo;
 }
 
 /**
@@ -91,7 +96,14 @@ export function createBindRpcHandler(
 /** 状态查询：已绑定优先（appSecret 不回传，appId 非机密可回显） */
 function handleState(service: BindingService | null, options: BindRpcOptions): BindStateWire {
   const boundAppId = options.boundAppId?.() ?? null;
-  if (boundAppId !== null) return { phase: 'bound', appId: boundAppId };
+  if (boundAppId !== null) {
+    const connection = options.connection?.();
+    return {
+      phase: 'bound',
+      appId: boundAppId,
+      ...(connection === undefined ? {} : { connection }),
+    };
+  }
   return service === null ? { phase: 'starting' } : service.wireState();
 }
 

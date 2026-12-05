@@ -68,7 +68,7 @@
   },
   "dependencies": {
     "@tencent-connect/qqbot-connector": "1.2.0",
-    "@tencent-connect/qqbot-nodejs": "^1.0.5",
+    "@tencent-connect/qqbot-nodejs": "^1.1.0",
     "js-yaml": "^4.1.0",
     "qrcode": "^1.5.4",
     "yaml": "2.8.1"
