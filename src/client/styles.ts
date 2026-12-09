@@ -98,9 +98,10 @@ const BIND_PANEL_CSS = `
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .3; transform: scale(.75); }
 }
-/* 版本：卡片第一行靠右的独立元信息行（不与标题/操作区同排） */
+/* 版本 + 常见问题入口：卡片第一行靠右的独立元信息行（不与标题/操作区同排） */
 .imqb-version-row {
-  flex: 1 1 100%; margin: 0; padding-top: 8px; text-align: right;
+  flex: 1 1 100%; margin: 0; padding-top: 8px;
+  display: flex; align-items: baseline; justify-content: flex-end; gap: 12px;
   font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
 }

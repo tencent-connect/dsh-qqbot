@@ -186,6 +186,29 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
   }), openPrivateChatModal);
 }
 
+/** QQ 机器人官方 FAQ（账号卡片「常见问题」入口的跳转目标） */
+export const FAQ_URL = 'https://bot.q.qq.com/wiki/bot_FAQ/';
+
+/**
+ * 账号卡片首行元信息（靠右）：插件版本 + 常见问题入口。
+ * 版本未注入（'unknown'）时只保留入口，保证 FAQ 在任何构建下都可达。
+ * 返回纯元素（不订阅状态、不用宿主组件），便于脱离宿主断言结构。
+ */
+export function accountMetaRow(): ReactNode {
+  return createElement('p', { className: 'imqb-version-row' },
+    PLUGIN_VERSION === 'unknown'
+      ? null
+      : createElement('span', {
+        title: `插件版本 ${PLUGIN_VERSION}`,
+        'aria-label': `插件版本 ${PLUGIN_VERSION}`,
+      }, `v${PLUGIN_VERSION}`),
+    createElement('a', {
+      href: FAQ_URL, target: '_blank', rel: 'noreferrer noopener',
+      className: 'imqb-link', title: '在新窗口打开常见问题',
+    }, '常见问题'),
+  );
+}
+
 /** QQ 机器人 logo 路径（assets/icons/qqbot_logo.svg，内嵌以保持 bundle 自包含） */
 export const QQ_BOT_LOGO_PATH =
   'M19.3862 15.5001C19.3861 11.4203 16.0789 8.11296 11.999 8.11292C7.91915 8.11292 4.61203 11.4203 4.61182 15.5001V17.0001C4.61182 18.5949 5.90429 19.8873 7.49902 19.8873H16.499C18.0937 19.8873 19.3862 18.5949 19.3862 17.0001V15.5001ZM10.6118 14.0001C10.6118 14.6145 10.1129 15.1134 9.49853 15.1134C8.8843 15.1132 8.38672 14.6144 8.38672 14.0001V12.0006C8.38672 11.3863 8.8843 10.8875 9.49853 10.8873C10.1129 10.8873 10.6118 11.3862 10.6118 12.0006V14.0001ZM15.6113 14.0001C15.6113 14.6143 15.1136 15.1131 14.4995 15.1134C13.8851 15.1134 13.3862 14.6145 13.3862 14.0001V12.0006C13.3862 11.3862 13.8851 10.8873 14.4995 10.8873C15.1136 10.8876 15.6113 11.3864 15.6113 12.0006V14.0001ZM14.2607 3.04895C14.2607 3.89351 13.7957 4.62474 13.1108 5.0133V5.95374C17.8958 6.50514 21.6112 10.5676 21.6113 15.5001V17.0001C21.6113 19.8237 19.3225 22.1124 16.499 22.1124H7.49902C4.67546 22.1124 2.38672 19.8237 2.38672 17.0001V15.5001C2.38691 10.568 6.10139 6.50571 10.8857 5.95374V5.01185C10.2017 4.62305 9.73583 3.89286 9.73583 3.04895C9.73609 1.79961 10.7496 0.787231 11.999 0.787231C13.2484 0.787297 14.2605 1.79966 14.2607 3.04895Z';
@@ -252,14 +275,8 @@ function BoundView({ appId, connection, offline, recheck }: {
 
   return createElement('div', { className: 'imqb-status' },
     createElement('div', { className: 'imqb-account' },
-      // 版本独占卡片第一行、靠右（不与标题同排）
-      PLUGIN_VERSION === 'unknown'
-        ? null
-        : createElement('p', {
-          className: 'imqb-version-row',
-          title: `插件版本 ${PLUGIN_VERSION}`,
-          'aria-label': `插件版本 ${PLUGIN_VERSION}`,
-        }, `v${PLUGIN_VERSION}`),
+      // 版本 + 常见问题入口独占卡片第一行、靠右（不与标题同排）
+      accountMetaRow(),
       createElement('div', { className: 'imqb-status-row' },
         createElement(QqBotIcon, { size: 28 }),
         createElement('div', { className: 'imqb-status-meta' },

@@ -2,6 +2,7 @@
  * 手动凭据提交（RPC 通道）测试 —— submitManualCredentials 经 rpc.ts 调用
  * bind.manual：结果解包、服务端失败与网络失败的错误回传。
  */
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchPrivateChatMode, submitManualCredentials } from './bind-page.ts';
 import { BIND_METHODS, BIND_RPC_ENDPOINT, CONFIG_METHODS, CONFIG_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
@@ -72,5 +73,28 @@ describe('private chat mode lookup (rpc)', () => {
 
     rpcState.result = { ok: true, value: {} };
     await expect(fetchPrivateChatMode()).resolves.toBe('unknown');
+  });
+});
+
+describe('account card meta row', () => {
+  it('puts the FAQ entry next to the version and targets the official FAQ in a new tab', async () => {
+    const { PLUGIN_VERSION } = await import('./plugin-version.ts');
+    const { FAQ_URL, accountMetaRow } = await import('./bind-page.ts');
+    const row = accountMetaRow() as ReactElement;
+    const [version, faq] = row.props.children as [ReactElement | null, ReactElement];
+
+    expect(row.type).toBe('p');
+    // 版本未注入时不渲染版本节点，但入口始终在
+    if (PLUGIN_VERSION === 'unknown') {
+      expect(version).toBeNull();
+    } else {
+      expect(version?.type).toBe('span');
+      expect(version?.props.children).toBe(`v${PLUGIN_VERSION}`);
+    }
+    expect(faq.type).toBe('a');
+    expect(faq.props.href).toBe(FAQ_URL);
+    expect(faq.props.target).toBe('_blank');
+    expect(faq.props.rel).toBe('noreferrer noopener');
+    expect(faq.props.children).toBe('常见问题');
   });
 });

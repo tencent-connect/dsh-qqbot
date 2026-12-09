@@ -6,6 +6,12 @@ This file records significant dsh-qqbot updates from a product perspective, focu
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### New Features
+
+- **FAQ link in settings**: a "FAQ" link now sits next to the version number in the top-right corner of the account card and opens the official QQ Bot FAQ in a new window; the settings section, main panel, and sidebar bind page share the same entry.
+
 ## [0.5.6] - 2026-12-07
 
 ### New Features
