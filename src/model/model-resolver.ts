@@ -105,6 +105,11 @@ export class ModelResolver {
     return this.prefs.getSessionId(sessionKey);
   }
 
+  /** 全部 sessionKey → sessionId 绑定（启动预热遍历用） */
+  listSessionIds(): Array<[string, string]> {
+    return this.prefs.listSessionIds();
+  }
+
   /** sessionId → sessionKey（prefs 的反向查找） */
   findSessionKey(sessionId: string): string | undefined {
     return this.prefs.findSessionKey(sessionId);

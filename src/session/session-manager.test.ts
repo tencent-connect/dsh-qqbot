@@ -831,3 +831,65 @@ describe('getOrCreate — 写句柄占用（SessionAlreadyOwnedError）', () => 
     }
   });
 });
+
+describe('warmupBoundSessions', () => {
+  it('重启后按 prefs 恢复绑定，插件不用等入站就能拿到活 agent', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-live');
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManager(registry);
+
+    await manager.warmupBoundSessions();
+
+    expect(registry.resume).toHaveBeenCalledTimes(1);
+    expect(registry.create).not.toHaveBeenCalled();
+    expect(manager.getSessionRecord('c2c', PEER)?.sessionId).toBe('session-live');
+  });
+
+  it('已有活 record 的绑定不重复恢复', async () => {
+    new PrefsStore().setSessionId(KEY, 'session-live');
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManager(registry);
+    await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    await manager.warmupBoundSessions();
+
+    expect(registry.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('只恢复本机器人的绑定', async () => {
+    new PrefsStore().setSessionId(`qqbot:other:c2c:${PEER}`, 'session-other');
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const manager = createManager(registry);
+
+    await manager.warmupBoundSessions();
+
+    expect(registry.resume).not.toHaveBeenCalled();
+    expect(registry.create).not.toHaveBeenCalled();
+  });
+
+  it('单个绑定恢复失败不影响其余', async () => {
+    new PrefsStore().setSessionId('qqbot:app1:c2c:user-bad', 'session-bad');
+    new PrefsStore().setSessionId('qqbot:app1:c2c:user-good', 'session-good');
+    const { registry } = createRegistry(async ({ resumeSessionId }) => {
+      if (resumeSessionId === 'session-bad') throw corrupt(resumeSessionId);
+      return fakeHandle(resumeSessionId);
+    });
+    const logger = createLogger();
+    const manager = createManagerWithCtx(registry, onDiskCtx('session-bad'), logger);
+
+    await manager.warmupBoundSessions();
+
+    expect(manager.getSessionRecord('c2c', 'user-good')?.sessionId).toBe('session-good');
+    expect(manager.getSessionRecord('c2c', 'user-bad')).toBeUndefined();
+    expect(allLogText(logger)).toContain('warmup: skip');
+  });
+
+  it('没有任何绑定时不动 agents 注册表', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+
+    await createManager(registry).warmupBoundSessions();
+
+    expect(registry.resume).not.toHaveBeenCalled();
+    expect(registry.create).not.toHaveBeenCalled();
+  });
+});
