@@ -17,6 +17,10 @@ describe('host adapter', () => {
     vi.unstubAllGlobals();
   });
 
+  // buildForkSeed 用例共用：源事件与桩实现的产物（引用相等即证明走的是该入口）
+  const events = [{ type: 'a', seq: 0 }];
+  const seed = [{ type: 'a', seq: 0 }, { type: 'session/end-seed', seq: 1 }];
+
   it('sessionEvents：新宿主 snapshotEvents() 优先', () => {
     const adapter = createHostAdapter(makeCtx({}));
     const events = [{ type: 'a', seq: 0 }];
@@ -42,6 +46,20 @@ describe('host adapter', () => {
     expect(adapter.capabilities).toContain('serviceFor(presets实例方法)');
   });
 
+  it('serviceFor：agentPresets 晚于插件注册时也能命中（每次现取，不依赖启动时探测）', async () => {
+    const services: Record<string, unknown> = {};
+    const ctx = makeCtx(services);
+    const compaction = { compactNow: () => {} };
+    // 启动时还没有 agentPresets（宿主 0.3.0 起该服务由 dsh-agent-preset-registry 提供，
+    // 且旧回退包 @deepseek-ai/dsh-agent-presets 已不存在）
+    const adapter = createHostAdapter(ctx);
+    expect(adapter.capabilities).toContain('serviceFor(serviceForAgent动态)');
+
+    services.agentPresets = { serviceFor: (_agent: unknown, name: string) => (name === 'compaction' ? compaction : undefined) };
+
+    expect(await adapter.serviceFor({ ctx: {} }, 'compaction')).toBe(compaction);
+  });
+
   it('serviceFor：无实例方法时走动态模块函数', async () => {
     const compaction = { compactNow: () => {} };
     vi.doMock('@deepseek-ai/dsh-agent-presets', () => ({
@@ -63,10 +81,31 @@ describe('host adapter', () => {
     expect(adapter.globalService('compaction')).toBe(compaction);
   });
 
-  it('buildForkSeed：模块不可解析时返回 undefined（不抛）', async () => {
+  it('buildForkSeed：新宿主（0.3.0+）从包根取，不触碰已移除的 ./fork 子路径', async () => {
+    vi.doMock('@deepseek-ai/dsh-session', () => ({ buildForkSeed: () => seed }));
+    // 子路径在新宿主上解析即抛；若实现仍先访问它，这里会拿到 undefined 而非 seed
+    vi.doMock('@deepseek-ai/dsh-session/fork', () => { throw new Error('ERR_PACKAGE_PATH_NOT_EXPORTED'); });
+    const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    const adapter = createHostAdapter(makeCtx({}), logger);
+
+    expect(await adapter.buildForkSeed(events, 0)).toBe(seed);
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('buildForkSeed：包根未导出时回退旧宿主的 ./fork 子路径', async () => {
+    vi.doMock('@deepseek-ai/dsh-session', () => ({ SessionId: () => 'x' }));
+    vi.doMock('@deepseek-ai/dsh-session/fork', () => ({ buildForkSeed: () => seed }));
+    const adapter = createHostAdapter(makeCtx({}));
+
+    expect(await adapter.buildForkSeed(events, 0)).toBe(seed);
+  });
+
+  it('buildForkSeed：两个入口都不可用时返回 undefined（不抛）', async () => {
+    vi.doMock('@deepseek-ai/dsh-session', () => ({}));
     vi.doMock('@deepseek-ai/dsh-session/fork', () => { throw new Error('module unavailable'); });
     const adapter = createHostAdapter(makeCtx({}));
-    expect(await adapter.buildForkSeed([{ seq: 0 }], 0)).toBeUndefined();
+
+    expect(await adapter.buildForkSeed(events, 0)).toBeUndefined();
   });
 
   it('sessionHeader：取 stat().header（agentPreset 在 header 顶层）', async () => {

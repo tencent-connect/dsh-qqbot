@@ -2,7 +2,8 @@
  * 宿主 API 适配层 — 收口所有版本漂移点，一次探测按需复用。
  *
  * 宿主新旧版本 API 形态不同（本插件踩过的漂移：events → snapshotEvents、
- * presets.serviceFor 实例方法 → serviceForAgent 模块函数、./fork 子路径导出）。
+ * presets.serviceFor 实例方法 → serviceForAgent 模块函数、
+ * ./fork 子路径导出 → 包根导出）。
  * 调用方只依赖本模块的稳定签名，不再直接假设宿主形态。
  */
 import type { Context } from '@deepseek-ai/cordis';
@@ -127,8 +128,42 @@ function archiveRegistry(ctx: Context): WorkspaceRegistryLike | undefined {
     : undefined;
 }
 
+/** 取出 agentPresets 的 serviceFor 实例方法（绑定到服务实例）；缺失返回 undefined */
+function presetsServiceFor(ctx: Context): ((agent: unknown, name: string) => unknown) | undefined {
+  const presets = safeGet(ctx, 'agentPresets') as
+    | { serviceFor?: (agent: unknown, name: string) => unknown }
+    | undefined;
+  return typeof presets?.serviceFor === 'function' ? presets.serviceFor.bind(presets) : undefined;
+}
+
 /** 模块级函数的动态 import 结果缓存（spec 变量路径绕开本地依赖类型检查） */
 const moduleCache = new Map<string, Record<string, unknown> | undefined>();
+
+/**
+ * `buildForkSeed` 的候选入口，按优先级排列。
+ *
+ * 包根对 0.2.x 与 0.3.0+ 宿主都可用；`./fork` 子路径仅旧宿主导出，
+ * 0.3.0 起引用它会抛 ERR_PACKAGE_PATH_NOT_EXPORTED，只作回退。
+ */
+const FORK_SEED_MODULES = ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session/fork'] as const;
+
+/** 宿主 `buildForkSeed` 的最小签名（两个入口一致） */
+type BuildForkSeedFn = (events: readonly unknown[], boundary: number) => readonly unknown[];
+
+/**
+ * 从模块命名空间取 `buildForkSeed`；未导出或形态不符返回 undefined。
+ *
+ * 读取也兜异常：部分模块命名空间（如测试桩）对缺失导出的属性访问会抛，
+ * 这里统一按「该入口不提供」处理，交给下一个候选入口。
+ */
+function forkSeedFnOf(mod: Record<string, unknown> | undefined): BuildForkSeedFn | undefined {
+  try {
+    const fn = mod?.buildForkSeed;
+    return typeof fn === 'function' ? (fn as BuildForkSeedFn) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 async function importModule(spec: string, logger?: AdapterLogger): Promise<Record<string, unknown> | undefined> {
   if (moduleCache.has(spec)) return moduleCache.get(spec);
@@ -163,16 +198,10 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
     ? 'workspaceRegistry.unarchiveSession(可用)'
     : 'workspaceRegistry.unarchiveSession(不可用，归档只能提示用户手动取消)');
 
-  let resolveFn: ((agent: { ctx: unknown }, name: string) => unknown | undefined) | undefined;
-  const presets = safeGet(ctx, 'agentPresets') as
-    | { serviceFor?: (agent: unknown, name: string) => unknown }
-    | undefined;
-  if (presets && typeof presets.serviceFor === 'function') {
-    resolveFn = (agent, name) => presets.serviceFor!(agent, name);
-    capabilities.push('serviceFor(presets实例方法)');
-  } else {
-    capabilities.push('serviceFor(serviceForAgent动态)');
-  }
+  // agentPresets 可能晚于本插件注册：serviceFor 内每次现取；此处仅记录启动时形态
+  capabilities.push(presetsServiceFor(ctx)
+    ? 'serviceFor(presets实例方法)'
+    : 'serviceFor(serviceForAgent动态)');
 
   return {
     capabilities,
@@ -184,12 +213,17 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
     },
 
     async serviceFor(agent, name) {
-      if (resolveFn) {
+      // 0.2.x 与 0.3.0+ 宿主的 agentPresets 都提供实例方法；每次现取，
+      // 避免服务晚于本插件注册时被启动时的一次探测永久漏掉
+      const instance = presetsServiceFor(ctx);
+      if (instance) {
         try {
-          const found = resolveFn(agent, name);
+          const found = instance(agent, name);
           if (found) return found;
         } catch { /* 宿主实现差异，走模块函数 */ }
       }
+      // 旧宿主的模块函数回退。该包在 0.3.0 起已不存在（改名 dsh-agent-preset-registry，
+      // 不再导出模块级 serviceForAgent），新宿主上解析不到即返回 undefined
       const mod = await importModule('@deepseek-ai/dsh-agent-presets', logger);
       const fn = mod?.serviceForAgent as
         | ((ctx: unknown, agent: { ctx: unknown }, name: string) => unknown)
@@ -266,16 +300,19 @@ export function createHostAdapter(ctx: Context, logger?: AdapterLogger): HostAda
     },
 
     async buildForkSeed(events, boundary) {
-      const mod = await importModule('@deepseek-ai/dsh-session/fork', logger);
-      const fn = mod?.buildForkSeed as
-        | ((events: readonly unknown[], boundary: number) => readonly unknown[])
-        | undefined;
-      if (typeof fn !== 'function') return undefined;
-      try {
-        return fn(events, boundary);
-      } catch {
-        return undefined;
+      // 宿主 0.3.0 起移除 ./fork 子路径（ERR_PACKAGE_PATH_NOT_EXPORTED），buildForkSeed
+      // 只从包根导出；更早的宿主两处都有。先包根后子路径，命中即返回
+      for (const spec of FORK_SEED_MODULES) {
+        const mod = await importModule(spec, logger);
+        const fn = forkSeedFnOf(mod);
+        if (fn === undefined) continue;
+        try {
+          return fn(events, boundary);
+        } catch {
+          return undefined;
+        }
       }
+      return undefined;
     },
   };
 }

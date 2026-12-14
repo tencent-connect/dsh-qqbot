@@ -9,6 +9,16 @@ import { BIND_METHODS, BIND_RPC_ENDPOINT, CONFIG_METHODS, CONFIG_RPC_ENDPOINT } 
 import { RpcError, type RpcResultLike } from './rpc.ts';
 
 const rpcState = vi.hoisted(() => ({ result: { ok: true, value: {} as unknown } as RpcResultLike }));
+
+/** React 19 起 `ReactElement.props` 为 unknown；这里只读断言用到的几个字段 */
+interface ElementPropsForAssert {
+  children?: unknown;
+  href?: string;
+  target?: string;
+  rel?: string;
+}
+const propsOf = (element: ReactElement): ElementPropsForAssert => element.props as ElementPropsForAssert;
+
 vi.mock('./rpc.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./rpc.ts')>();
   return {
@@ -81,7 +91,7 @@ describe('account card meta row', () => {
     const { PLUGIN_VERSION } = await import('./plugin-version.ts');
     const { FAQ_URL, accountMetaRow } = await import('./bind-page.ts');
     const row = accountMetaRow() as ReactElement;
-    const [version, faq] = row.props.children as [ReactElement | null, ReactElement];
+    const [version, faq] = propsOf(row).children as [ReactElement | null, ReactElement];
 
     expect(row.type).toBe('p');
     // 版本未注入时不渲染版本节点，但入口始终在
@@ -89,12 +99,13 @@ describe('account card meta row', () => {
       expect(version).toBeNull();
     } else {
       expect(version?.type).toBe('span');
-      expect(version?.props.children).toBe(`v${PLUGIN_VERSION}`);
+      expect(version === null ? undefined : propsOf(version).children).toBe(`v${PLUGIN_VERSION}`);
     }
     expect(faq.type).toBe('a');
-    expect(faq.props.href).toBe(FAQ_URL);
-    expect(faq.props.target).toBe('_blank');
-    expect(faq.props.rel).toBe('noreferrer noopener');
-    expect(faq.props.children).toBe('常见问题');
+    const faqProps = propsOf(faq);
+    expect(faqProps.href).toBe(FAQ_URL);
+    expect(faqProps.target).toBe('_blank');
+    expect(faqProps.rel).toBe('noreferrer noopener');
+    expect(faqProps.children).toBe('常见问题');
   });
 });

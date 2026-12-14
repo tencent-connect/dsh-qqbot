@@ -11,6 +11,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### New Features
 
 - **FAQ link in settings**: a "FAQ" link now sits next to the version number in the top-right corner of the account card and opens the official QQ Bot FAQ in a new window; the settings section, main panel, and sidebar bind page share the same entry.
+- **Support for the dsh 0.3.0-rc.1 host**: the plugin loads and works on 0.3.0-rc.1; 0.2.x hosts are unaffected.
+- **Notice when a question wait expires**: after the `ask_user_question` wait runs out (120 seconds by default), QQ gets a one-line notice and the task goes on.
+
+### Fixed
+
+- **Fixed sessions landing under "Ungrouped" after a model switch**: the session created by `/model` is now added to the QQBot workspace.
+
+### Internal (developer-facing)
+
+- Adapted to host 0.3.0: `buildForkSeed` is read from the `@deepseek-ai/dsh-session` package root, `agentPresets.serviceFor` is resolved on every call, and 0.3.0-rc.1 is declared compatible.
+- Client dev dependencies moved to React 19.
 
 ## [0.5.6] - 2026-12-07
 
