@@ -405,6 +405,10 @@ export class SessionManager {
     record.agentPreset = composed.agentPreset;
     record.lastActivity = Date.now();
 
+    // 子会话由插件新建，宿主不会替它挂工作区（同 openSession）；不挂会落到侧边栏「未分组」。
+    // fail-soft、异步执行，不阻塞模型切换。
+    void this.host.attachSessionToWorkspace(childId, this.workspaceDir());
+
     this.releasePrompt(oldAgent);
     void oldHandle.dispose().catch(() => {});
     this.logger.info(`session rebuilt via fork: key=${key} preset=${composed.agentPreset ?? 'none'} sessionId=${childId}`);

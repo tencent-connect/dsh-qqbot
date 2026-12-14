@@ -236,6 +236,35 @@ describe('QuestionChannel.askViaQQ', () => {
     await expect(p).rejects.toThrow('aborted');
   });
 
+  it('host timed wait expiry: notifies QQ and rejects (the model continues without an answer)', async () => {
+    const sent: SentMessage[] = [];
+    const ch = new QuestionChannel(createManager(), createSender(sent), { requireMention: false, askTimeoutMs: 60_000 }, createLogger());
+    const ac = new AbortController();
+    const p = startAsk(ch, 'c2c', 'U1', [q2()], ac.signal);
+    await sleep(20);
+    // 对齐宿主 askTimed：窗口结束后以 ASK_TIMED_OUT 为 reason 中止请求的 signal
+    ac.abort(Object.assign(new Error('ask_user_question timed out before the user answered'), { code: 'ASK_TIMED_OUT' }));
+    await expect(p).rejects.toThrow('aborted');
+
+    const notices = sent.filter((s) => s.text.includes('等待已超时'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.text).toContain('任务将继续进行');
+    // 问题已不可作答：迟到的回答不再推进
+    expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(false);
+  });
+
+  it('a plain abort (turn cancelled) sends no notice', async () => {
+    const sent: SentMessage[] = [];
+    const ch = new QuestionChannel(createManager(), createSender(sent), { requireMention: false, askTimeoutMs: 60_000 }, createLogger());
+    const ac = new AbortController();
+    const p = startAsk(ch, 'c2c', 'U1', [q2()], ac.signal);
+    p.catch(() => {});
+    await sleep(20);
+    ac.abort();
+    await sleep(20);
+    expect(sent.some((s) => s.text.includes('超时'))).toBe(false);
+  });
+
   it('supersedes a previous pending question for the same session', async () => {
     const sent: SentMessage[] = [];
     const ch = new QuestionChannel(createManager(), createSender(sent), { requireMention: false, askTimeoutMs: 60_000 }, createLogger());

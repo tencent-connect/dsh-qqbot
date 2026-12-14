@@ -468,6 +468,29 @@ describe('getOrCreate — 会话创建/恢复后挂载到对应工作区', () =>
     await vi.waitFor(() => expect(ws.attachSession).toHaveBeenCalledWith('session-current'));
     expect(workspaceRegistry.create).toHaveBeenCalledWith(join(env.home, 'workspace'), 'QQBot');
   });
+
+  it('换模型 fork 出的子会话同样挂载（否则落到侧边栏「未分组」）', async () => {
+    const ws = { path: join(env.home, 'workspace'), attachSession: vi.fn().mockResolvedValue(undefined) };
+    const workspaceRegistry = { create: vi.fn().mockResolvedValue(ws) };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, workspaceCtx(workspaceRegistry));
+
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const parentId = record.sessionId;
+    // 已有一轮完成的对话：fork 需要找到 turn/end 才会重建，否则降级为 dispose
+    //（事件形态对齐宿主 SessionEventMap：真实 buildForkSeed 会读 data.turn）
+    (record.agent.session as unknown as { snapshotEvents: () => unknown[] }).snapshotEvents = () => [
+      { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+      { type: 'turn/end', seq: 1, time: 2, data: { turn: 1, reason: { kind: 'completed' } } },
+    ];
+
+    await manager.setModelOverride('c2c', PEER, { provider: 'p2', model: 'm2' });
+
+    expect(record.sessionId).not.toBe(parentId);
+    expect(createdIds(registry)).toContain(record.sessionId);
+    await vi.waitFor(() => expect(ws.attachSession).toHaveBeenCalledWith(record.sessionId));
+    expect(workspaceRegistry.create).toHaveBeenCalledWith(join(env.home, 'workspace'), 'QQBot');
+  });
 });
 
 describe('QQ prompt 注册生命周期（per-agent 安装 / 释放 / live 复用重装）', () => {
