@@ -18,7 +18,7 @@ import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
 import type { QQBotSender } from '../transport/outbound-buffer.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
-import { decodeButtonData } from '../features/button-utils.ts';
+import { handleInteractionEvent } from './interaction-router.ts';
 import { buildUserAgent } from '../shared/index.ts';
 import type { ImQQBotConfig } from '../config.ts';
 import type { ChatScope, Logger } from '../types.ts';
@@ -35,21 +35,6 @@ import type { ConnectionStatus } from './connection-status.ts';
 import { ensureVisionInputModal, registerDescribeImageTool } from '../media/vision-tool.ts';
 import { registerSendFileTool, type MediaSenderLike } from '../media/send-file-tool.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
-
-/**
- * interaction 统一分发器：按 button_data 的顶层 `t` 判别字段，路由到对应
- * channel（question / approval）。QQ 只有一个 interaction 入口，集中路由
- * 避免多通道各自 try 导致误判。
- */
-function dispatchInteraction(event: InteractionEvent, manager: SessionManager): boolean {
-  const raw = event.data?.resolved?.button_data;
-  if (!raw) return false;
-  const button = decodeButtonData(raw);
-  if (!button) return false;
-  if (button.t === 'question') return manager.questionChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'approval') return manager.approvalChannel?.handleInteraction(event) ?? false;
-  return false;
-}
 
 export async function bootstrapGateway(
   ctx: Context,
@@ -172,7 +157,7 @@ export async function bootstrapGateway(
   manager.approvalChannel = approvalChannel;
   approvalChannel.install(ctx as unknown as ApprovalChannelContext);
 
-  // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
+  // ── 互动事件（按钮点击 / 快捷菜单）：先回应，再处理（流程与顺序见 interaction-router）──
   bot.on('interaction', async (_iCtx: unknown, event: InteractionEvent) => {
     // scope/targetId 推导对齐消息事件（inbound.ts）：按 scene 判定类型，群用 group_openid，私聊用 user_openid
     const scope: ChatScope = event.scene === 'group' ? 'group' : 'c2c';
@@ -180,8 +165,14 @@ export async function bootstrapGateway(
     // 记录互动事件 id，作为后续被动回复候选（event_id）
     cacheEventId(scope, targetId, event.id);
 
-    const matched = dispatchInteraction(event, manager);
-    await bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch(() => {});
+    await handleInteractionEvent(event, {
+      ack: (interactionId, code) => bot.acknowledgeInteraction(interactionId, code),
+      logger,
+      target: {
+        questionChannel: manager.questionChannel,
+        approvalChannel: manager.approvalChannel,
+      },
+    });
   });
 
   bot.on('error', (err: unknown) => {
