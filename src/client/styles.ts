@@ -185,6 +185,36 @@ const CONFIG_PANEL_CSS = `
 .imqb-cfg-note--ok { color: var(--dsw-alias-label-secondary); }
 /* cwd 输入框：路径用等宽字体 */
 .imqb-cfg-input { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+/* 闲置回收：时长下拉 + 标签旁的「?」说明按钮（文字在悬浮提示里） */
+.imqb-cfg-inline { display: flex; align-items: center; gap: 8px; }
+.imqb-cfg-inlineLabel { flex: none; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+/* 原生外观下浏览器会忽略作者写的边框与背景（只有聚焦时才有框），故去掉原生外观；箭头用宿主图标叠在右侧 */
+.imqb-cfg-selectWrap { position: relative; display: inline-flex; }
+.imqb-cfg-select {
+  box-sizing: border-box; min-width: 120px; height: 32px; padding: 0 28px 0 12px; appearance: none; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px;
+}
+.imqb-cfg-selectChevron {
+  position: absolute; top: 50%; right: 10px; transform: translateY(-50%); pointer-events: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+.imqb-cfg-select:hover:not(:disabled) { border-color: var(--dsw-alias-border-l3); }
+.imqb-cfg-select:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.imqb-cfg-select:disabled { opacity: 0.6; }
+/* 说明按钮：尺寸、圆角、悬停与聚焦样式对齐宿主设置表单的 helpButton；图标为宿主 IconInfoOutlineRegular。
+   悬停底色用 bg-layer-2：宿主 helpButton 引用的 bg-layer-4 在宿主里并未定义 */
+.imqb-cfg-labelGroup { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.imqb-cfg-labelGroup .imqb-cfg-label { flex: none; }
+.imqb-cfg-helpButton {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: var(--dsw-radius-sm); background: none; color: var(--dsw-alias-label-tertiary); cursor: pointer;
+}
+.imqb-cfg-helpButton:disabled { cursor: default; }
+.imqb-cfg-helpButton:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+@media (hover: hover) {
+  .imqb-cfg-helpButton:not(:disabled):hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+}
 /* 目录清单：已添加项逐条展示，底部单行输入追加 */
 .imqb-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .imqb-listItem {

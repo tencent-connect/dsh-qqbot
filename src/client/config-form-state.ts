@@ -37,13 +37,14 @@ export interface ConfigWire {
   messageHandlingMode?: MessageHandlingMode;
   access?: AccessControlWire;
   cwd?: string;
+  sessionIdleTimeout?: number;
   vision?: VisionWire;
   sendFile?: SendFileWire;
 }
 
 const EDITABLE_KEYS = ['access', 'requireMention', 'streaming', 'showToolResults', 'debug',
   'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode', 'cwd',
-  'vision', 'sendFile'] as const;
+  'sessionIdleTimeout', 'vision', 'sendFile'] as const;
 const ACCESS_KEYS = ['c2cMode', 'c2cAllow', 'groupMode', 'groupAllow', 'commandMode'] as const;
 
 export const DEFAULT_ACCESS: AccessControlWire = {
@@ -110,6 +111,42 @@ export function addExtraRoot(list: readonly string[], value: string): { roots: s
 /** 覆盖面过大的目录：整个家目录或根目录，其下所有文件都能被机器人读取并发送 */
 export function isBroadRoot(path: string): boolean {
   return path === '~' || path === '/';
+}
+
+const MS_PER_MINUTE = 60_000;
+
+/** 「回收闲置会话」开关打开时的初始时长，沿用旧版默认的 30 分钟 */
+export const DEFAULT_IDLE_TIMEOUT_MS = 30 * MS_PER_MINUTE;
+
+/** 设置页可选的闲置时长预设（毫秒）：15 分钟到 1 天 */
+export const IDLE_TIMEOUT_PRESETS_MS: readonly number[] = [15, 30, 60, 120, 360, 720, 1440].map((minutes) => minutes * MS_PER_MINUTE);
+
+/** 毫秒 → 分钟数值（保留小数，手写的非整分钟配置也能换算） */
+function idleTimeoutMinutes(ms: number): number {
+  return ms / MS_PER_MINUTE;
+}
+
+/** 时长显示：整天为「天」，整小时为「小时」，其余为「分钟」 */
+export function idleTimeoutLabel(ms: number): string {
+  // 手写的非整分钟值：分钟数最多保留 1 位小数，避免显示浮点尾数；不足 0.05 分钟按毫秒显示
+  const minutes = Math.round(idleTimeoutMinutes(ms) * 10) / 10;
+  if (minutes === 0) return `${ms} 毫秒`;
+  if (minutes % (24 * 60) === 0) return `${minutes / (24 * 60)} 天`;
+  if (minutes % 60 === 0) return `${minutes / 60} 小时`;
+  return `${minutes} 分钟`;
+}
+
+/**
+ * 时长下拉的选项：预设值，加上当前配置里手写的非预设值（标记为「自定义」），
+ * 让下拉如实显示已保存的值。按时长升序。
+ */
+export function idleTimeoutOptions(currentMs: number): Array<{ value: number; label: string }> {
+  const values = [...IDLE_TIMEOUT_PRESETS_MS];
+  if (currentMs > 0 && !values.includes(currentMs)) values.push(currentMs);
+  return values.sort((a, b) => a - b).map((value) => ({
+    value,
+    label: IDLE_TIMEOUT_PRESETS_MS.includes(value) ? idleTimeoutLabel(value) : `自定义（${idleTimeoutLabel(value)}）`,
+  }));
 }
 
 /** Build the writable difference; account and unrecognized response fields are never submitted. */
@@ -193,6 +230,10 @@ export function parseConfigDraft(value: unknown): ConfigDraft | undefined {
     for (const key of ['requireMention', 'streaming', 'showToolResults', 'debug']) {
       if (fields[key] !== undefined && typeof fields[key] !== 'boolean') return false;
     }
+    // 草稿只要求是有限数字：配置文件里手写的 -1（不回收）或超出设置页范围的值是合法的已保存配置，
+    // 按范围校验会让整份草稿被丢弃；取值范围由服务端保存时校验
+    const idleTimeout = fields.sessionIdleTimeout;
+    if (idleTimeout !== undefined && (typeof idleTimeout !== 'number' || !Number.isFinite(idleTimeout))) return false;
     if (fields.messageHandlingMode !== undefined
       && !MESSAGE_HANDLING_MODES.includes(String(fields.messageHandlingMode) as MessageHandlingMode)) return false;
     // 形态不符的嵌套对象直接丢弃草稿：normalizeConfig 依赖这些字段存在且类型正确
