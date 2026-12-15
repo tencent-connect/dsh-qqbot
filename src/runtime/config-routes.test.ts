@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createConfigRpcHandler, type ConfigRpcOptions } from './config-routes.ts';
 import { readProfileAccess, persistCredentialsToProfile, updateProfileConfig, accessRevision } from '../setup/persist.ts';
 import { CONFIG_METHODS, RPC_ERROR_CODES } from '../shared/rpc-protocol.ts';
+import { MAX_SESSION_IDLE_TIMEOUT_MS } from '../shared/session-idle-timeout.ts';
 import type { RpcResult } from '../rpc-carrier.ts';
 
 /** persist 依赖 getProfileDir：用可控 mock 替换（其余导出保留） */
@@ -54,10 +55,10 @@ describe('config rpc handler', () => {
 
   it('config.get：回显生效配置且剔除 appSecret 与已退役配置', async () => {
     const { call } = createHarness({
-      currentConfig: () => ({ appId: '102120114', appSecret: 'SECRET', requireMention: true, cwd: '/tmp/w', memory: { qdrantUrl: 'http://retired.example' } }),
+      currentConfig: () => ({ appId: '102120114', appSecret: 'SECRET', requireMention: true, cwd: '/tmp/w', sessionIdleTimeout: 1_800_000, memory: { qdrantUrl: 'http://retired.example' } }),
     });
     const result = await call(CONFIG_METHODS.configGet);
-    expect(result).toMatchObject({ ok: true, value: { config: { appId: '102120114', requireMention: true, cwd: '/tmp/w', accessRevision: expect.any(String) } } });
+    expect(result).toMatchObject({ ok: true, value: { config: { appId: '102120114', requireMention: true, cwd: '/tmp/w', sessionIdleTimeout: 1_800_000, accessRevision: expect.any(String) } } });
     expect(JSON.stringify(result)).not.toMatch(/SECRET|retired\.example/);
   });
 
@@ -326,6 +327,20 @@ describe('config rpc handler', () => {
     expect(await call(CONFIG_METHODS.configSet, { messageHandlingMode: 'interrupt' })).toMatchObject({ ok: true });
     expect(onUpdateConfig).toHaveBeenCalledWith({ messageHandlingMode: 'interrupt' });
     expect(await call(CONFIG_METHODS.configSet, { messageHandlingMode: 'bogus' })).toMatchObject({ ok: false, error: { code: 'config/invalid' } });
+  });
+
+  it('config.set：sessionIdleTimeout 接受 0 与上限内的毫秒数，负数、字符串与超限被拒绝', async () => {
+    const onUpdateConfig = vi.fn(() => true);
+    const { call } = createHarness({ onUpdateConfig });
+    for (const sessionIdleTimeout of [0, 1_800_000, 90_000, MAX_SESSION_IDLE_TIMEOUT_MS]) {
+      expect(await call(CONFIG_METHODS.configSet, { sessionIdleTimeout })).toMatchObject({ ok: true });
+      expect(onUpdateConfig).toHaveBeenLastCalledWith({ sessionIdleTimeout });
+    }
+    expect(onUpdateConfig).toHaveBeenCalledTimes(4);
+    for (const sessionIdleTimeout of [-1, '1800000', Number.NaN, Number.POSITIVE_INFINITY, MAX_SESSION_IDLE_TIMEOUT_MS + 1]) {
+      expect(await call(CONFIG_METHODS.configSet, { sessionIdleTimeout })).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('sessionIdleTimeout') } });
+    }
+    expect(onUpdateConfig).toHaveBeenCalledTimes(4);
   });
 
   it('commands.list：返回注入的命令清单，未注入时为空数组', async () => {

@@ -20,6 +20,7 @@ import { SlashCommandList } from './slash-command-list.ts';
 import { ComboboxField, type ComboboxOption } from './combobox-field.ts';
 import { chatModelOptions, visionModelOptions } from './combobox-logic.ts';
 import { PathListField } from './path-list-field.ts';
+import { IdleTimeoutField } from './idle-timeout-field.ts';
 import type { SlashCommandDescriptor } from '../shared/command-protocol.ts';
 import { PairClaimPanel } from './qq-pairing.ts';
 import { useConfigPanelStyles } from './styles.ts';
@@ -433,6 +434,8 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
         createElement(Input, { id: 'imqq-cwd', className: 'imqb-cfg-input', value: form.cwd ?? '', placeholder: '留空使用默认目录',
           onChange: (event: React.ChangeEvent<HTMLInputElement>) => patch('cwd', event.target.value) }),
         createElement('p', { className: 'imqb-cfg-hint' }, '支持绝对路径或以 ~ 开头；保存重载后对新会话生效。该目录下的文件都可被机器人读取并发送到 QQ，请勿设为 / 或 ~ 这类范围过大的目录。')),
+      createElement(IdleTimeoutField, { id: 'imqq-idle-timeout', valueMs: form.sessionIdleTimeout ?? 0, disabled: busy,
+        onChange: (ms: number) => patch('sessionIdleTimeout', ms) }),
       createElement('div', { className: 'imqb-cfg-group-title' }, '模型与提示词'),
       createElement(ComboboxField, {
         key: 'model', id: 'imqq-model', label: '模型', value: modelRef,

@@ -105,7 +105,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `directPrompt` | string | - | Extra system prompt for direct chats |
 | `textChunkLimit` | number | `4500` | Max chars per message |
 | `streaming` | boolean | `true` | Enable streaming output (always disabled in groups) |
-| `sessionIdleTimeout` | number | `0` | Session idle timeout (ms); `<=0` disables eviction (the default; sessions are managed by the host). When enabled, an idle session is disposed and disappears from the host sidebar until its next message |
+| `sessionIdleTimeout` | number | `0` | Session idle timeout (ms); `<=0` disables eviction (the default; sessions are managed by the host); can be toggled with a preset duration in the settings page. When enabled, an idle session is disposed and disappears from the host sidebar until its next message |
 | `processingTimeoutMs` | number | `1800000` | Processing timeout (ms), aborts the current turn; `<=0` disables it |
 | `maxQueue` | number | `20` | Max concurrent queue length (merge-buffer cap in queue mode) |
 | `messageHandlingMode` | `queue`/`interrupt` | `queue` | How new messages are handled while a task is running |

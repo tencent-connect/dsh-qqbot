@@ -105,7 +105,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `directPrompt` | string | - | 私聊额外 system prompt |
 | `textChunkLimit` | number | `4500` | 单条消息最大字符数 |
 | `streaming` | boolean | `true` | 是否启用流式输出（群聊始终不启用） |
-| `sessionIdleTimeout` | number | `0` | 会话闲置超时(ms)；`<=0` 表示不回收（默认，会话由宿主管控）。开启后，闲置的会话会被卸载，宿主侧边栏里对应的会话会消失，直到该对话再来一条消息 |
+| `sessionIdleTimeout` | number | `0` | 会话闲置超时(ms)；`<=0` 表示不回收（默认，会话由宿主管控），可在设置页开关并选择时长。开启后，闲置的会话会被卸载，宿主侧边栏里对应的会话会消失，直到该对话再来一条消息 |
 | `processingTimeoutMs` | number | `1800000` | 处理超时(ms)，超时中断当前 turn；`<=0` 表示不超时 |
 | `maxQueue` | number | `20` | 并发队列最大长度（queue 模式忙时缓冲合并上限） |
 | `messageHandlingMode` | `queue`/`interrupt` | `queue` | 消息处理方式：排队／插话 |

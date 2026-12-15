@@ -22,6 +22,7 @@ import { getProfileDir } from '../shared/index.ts';
 import { AccessControlSchema } from '../config.ts';
 import { CONFIG_METHODS, RPC_ERROR_CODES } from '../shared/rpc-protocol.ts';
 import { MESSAGE_HANDLING_MODES, type MessageHandlingMode } from '../shared/message-handling-mode.ts';
+import { isSessionIdleTimeoutMs, MAX_SESSION_IDLE_TIMEOUT_MS } from '../shared/session-idle-timeout.ts';
 import type { ModelOptionsProvider } from './model-options.ts';
 
 /** 配置端点的行为注入 */
@@ -46,6 +47,7 @@ const EDITABLE_CONFIG_KEYS = new Set([
   'messageHandlingMode',
   'access',
   'cwd',
+  'sessionIdleTimeout',
   'vision',
   'sendFile',
 ]);
@@ -79,9 +81,18 @@ const EDITABLE_CONFIG_SCHEMAS: Record<string, (value: unknown) => unknown> = {
   messageHandlingMode: messageHandlingModeSchema,
   access: (v) => AccessControlSchema(v as never),
   cwd: (v) => pathSchema(v, 'cwd'),
+  sessionIdleTimeout: idleTimeoutSchema,
   vision: visionSchema,
   sendFile: sendFileSchema,
 };
+
+/** 闲置超时（毫秒）：0 表示不回收，上限见 session-idle-timeout.ts */
+function idleTimeoutSchema(value: unknown): number {
+  if (!isSessionIdleTimeoutMs(value)) {
+    throw new TypeError(`sessionIdleTimeout 必须是 0 到 ${MAX_SESSION_IDLE_TIMEOUT_MS} 之间的毫秒数（0 表示不回收）`);
+  }
+  return value;
+}
 
 function messageHandlingModeSchema(value: unknown): MessageHandlingMode {
   if (typeof value !== 'string' || !MESSAGE_HANDLING_MODES.includes(value as MessageHandlingMode)) {

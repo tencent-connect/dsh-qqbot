@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addExtraRoot, configDraft, configPatch, extraRootError, isBroadRoot, isConfigDirty, MAX_EXTRA_ROOTS, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type ConfigWire } from './config-form-state.ts';
+import { addExtraRoot, configDraft, configPatch, DEFAULT_IDLE_TIMEOUT_MS, extraRootError, idleTimeoutOptions, isBroadRoot, isConfigDirty, MAX_EXTRA_ROOTS, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type ConfigWire } from './config-form-state.ts';
+import { MAX_SESSION_IDLE_TIMEOUT_MS } from '../shared/session-idle-timeout.ts';
 
 function baseline(): ConfigWire {
   return {
@@ -149,6 +150,62 @@ describe('message-handling-mode drafts', () => {
     const base = baseline();
     expect(parseConfigDraft({ baseline: base, form: { ...base, messageHandlingMode: 'bogus' as never } })).toBeUndefined();
     expect(parseConfigDraft(configDraft(base, { ...base, messageHandlingMode: 'queue' }))?.form.messageHandlingMode).toBe('queue');
+  });
+});
+
+describe('session-idle-timeout drafts', () => {
+  it('submits a timeout edit and keeps it through a server refresh', () => {
+    const base = baseline();
+    const form: ConfigWire = { ...base, sessionIdleTimeout: 1_800_000 };
+
+    expect(configPatch(base, form)).toEqual({ sessionIdleTimeout: 1_800_000 });
+    const rebased = rebaseConfig(base, form, { ...base, streaming: false });
+    expect(rebased.sessionIdleTimeout).toBe(1_800_000);
+    expect(rebased.streaming).toBe(false);
+    expect(configDraft(rebased, form).form.sessionIdleTimeout).toBe(1_800_000);
+    // 关闭回收同样是一次可提交的修改（0 而非缺省）
+    expect(configPatch({ ...base, sessionIdleTimeout: 1_800_000 }, { ...base, sessionIdleTimeout: 0 })).toEqual({ sessionIdleTimeout: 0 });
+  });
+
+  it('drops a stored draft whose timeout is not a number, but keeps hand-written out-of-range values', () => {
+    const base = baseline();
+    for (const sessionIdleTimeout of ['1800000', Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(parseConfigDraft({ baseline: base, form: { ...base, sessionIdleTimeout } })).toBeUndefined();
+    }
+    // 配置文件里手写的 -1（不回收）或超出设置页范围的值是已保存配置：不能让整份草稿连同其他修改一起丢失
+    const edited = { ...base, model: 'unsaved-model' };
+    for (const sessionIdleTimeout of [-1, MAX_SESSION_IDLE_TIMEOUT_MS + 1]) {
+      const restored = parseConfigDraft(configDraft({ ...base, sessionIdleTimeout }, { ...edited, sessionIdleTimeout }));
+      expect(restored?.baseline.sessionIdleTimeout).toBe(sessionIdleTimeout);
+      expect(restored?.form.model).toBe('unsaved-model');
+    }
+    expect(parseConfigDraft(configDraft(base, { ...base, sessionIdleTimeout: 0 }))?.form.sessionIdleTimeout).toBe(0);
+    expect(parseConfigDraft(configDraft(base, { ...base, sessionIdleTimeout: MAX_SESSION_IDLE_TIMEOUT_MS }))?.form.sessionIdleTimeout)
+      .toBe(MAX_SESSION_IDLE_TIMEOUT_MS);
+  });
+});
+
+describe('idle-timeout duration choices', () => {
+  const MINUTE = 60_000;
+
+  it('offers fixed presets from 15 minutes to one day, labelled in minutes, hours and days', () => {
+    const options = idleTimeoutOptions(0);
+    expect(options.map((option) => option.value)).toEqual([15, 30, 60, 120, 360, 720, 1440].map((minutes) => minutes * MINUTE));
+    expect(options.map((option) => option.label)).toEqual(['15 分钟', '30 分钟', '1 小时', '2 小时', '6 小时', '12 小时', '1 天']);
+    expect(DEFAULT_IDLE_TIMEOUT_MS).toBe(30 * MINUTE);
+  });
+
+  it('keeps a hand-written non-preset value selectable so the saved setting is shown as is', () => {
+    const options = idleTimeoutOptions(90 * MINUTE);
+    expect(options.map((option) => option.value)).toEqual([15, 30, 60, 90, 120, 360, 720, 1440].map((minutes) => minutes * MINUTE));
+    // 非整点仍按分钟显示
+    expect(options.find((option) => option.value === 90 * MINUTE)?.label).toBe('自定义（90 分钟）');
+    expect(idleTimeoutOptions(90_000).find((option) => option.value === 90_000)?.label).toBe('自定义（1.5 分钟）');
+    // 非整分钟的手写值：分钟数最多保留 1 位小数，不显示浮点尾数；不足 0.05 分钟按毫秒显示
+    const labelOf = (ms: number): string | undefined => idleTimeoutOptions(ms).find((option) => option.value === ms)?.label;
+    expect(labelOf(24 * 60 * MINUTE + 1)).toBe('自定义（1 天）');
+    expect(labelOf(15 * MINUTE + 3_000)).toBe('自定义（15.1 分钟）');
+    expect(labelOf(1_000)).toBe('自定义（1000 毫秒）');
   });
 });
 
