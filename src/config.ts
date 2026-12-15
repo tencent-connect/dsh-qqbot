@@ -144,7 +144,7 @@ export const ConfigSchema: Schema<ImQQBotConfig> = Schema.object({
   directPrompt: Schema.string().description('私聊额外system prompt'),
   textChunkLimit: Schema.number().default(4500).description('单条消息最大字符数'),
   streaming: Schema.boolean().default(true).description('是否启用流式输出（群聊始终不启用）'),
-  sessionIdleTimeout: Schema.number().default(30 * 60 * 1000).description('会话闲置超时(ms)，<=0 不回收'),
+  sessionIdleTimeout: Schema.number().default(0).description('会话闲置超时(ms)，<=0 不回收（默认不回收，由宿主管控）'),
   maxQueue: Schema.number().default(20).description('并发队列最大长度'),
   messageHandlingMode: Schema.union(MESSAGE_HANDLING_MODES).default('queue')
     .description('消息处理方式：排队=当前任务结束后处理新消息，插话=新消息补充到当前任务'),
