@@ -105,7 +105,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `directPrompt` | string | - | 私聊额外 system prompt |
 | `textChunkLimit` | number | `4500` | 单条消息最大字符数 |
 | `streaming` | boolean | `true` | 是否启用流式输出（群聊始终不启用） |
-| `sessionIdleTimeout` | number | `1800000` | 会话闲置超时(ms)，默认 30 分钟；`<=0` 表示不回收 |
+| `sessionIdleTimeout` | number | `0` | 会话闲置超时(ms)；`<=0` 表示不回收（默认，会话由宿主管控）。开启后，闲置的会话会被卸载，宿主侧边栏里对应的会话会消失，直到该对话再来一条消息 |
 | `processingTimeoutMs` | number | `1800000` | 处理超时(ms)，超时中断当前 turn；`<=0` 表示不超时 |
 | `maxQueue` | number | `20` | 并发队列最大长度（queue 模式忙时缓冲合并上限） |
 | `messageHandlingMode` | `queue`/`interrupt` | `queue` | 消息处理方式：排队／插话 |
@@ -200,7 +200,7 @@ QQ 群聊和私聊的补充提示词按当前 Agent 作用域加载，恢复会�
 - **声明式依赖** — `inject = ['agents']`，不直接耦合其他插件
 - **会话隔离** — 每个 QQ 私聊用户/群聊各一个独立 Agent
 - **Preset 支持** — 可通过 `agent-presets` 服务挂载预设（工具集、prompt 等）
-- **闲置回收** — 超时自动 dispose Agent，防止内存泄漏（回收后仍可按会话映射主动推送）
+- **闲置回收（默认关闭）** — 可配置超时后自动 dispose Agent 以控制内存；会话默认常驻，由宿主管控
 - **Markdown 输出** — 回复以 Markdown 格式发送，支持代码块/表格感知切分
 - **图片理解** — 支持 `qqbot_describe_image` 视觉理解，可分析用户发送的图片
 - **附件发送** — 支持 `qqbot_send_file` 将本地文件发送给用户（默认启用路径白名单）

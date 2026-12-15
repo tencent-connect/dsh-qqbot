@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Fixed missing option buttons on questions**: they were rejected by the QQ platform and fell back to plain text; they now show in DMs and group chats, and clicking one greys out the others.
 - **Button clicks are acknowledged before handling**: a click no longer keeps loading, even if handling fails.
 - **Quick-menu clicks no longer hang**: loading stops right away (the menu action is not wired up yet).
+- **Fixed idle sessions disappearing from the sidebar**: idle sessions are no longer evicted by default (`sessionIdleTimeout` defaults to `0`) and are managed by the host; eviction can still be enabled to bound memory.
 
 ### Internal (developer-facing)
 
