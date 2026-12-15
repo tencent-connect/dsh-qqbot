@@ -18,6 +18,29 @@ afterEach(() => {
 
 const store = (): PrefsStore => new PrefsStore(undefined, { path });
 
+describe('模型偏好里的推理强度', () => {
+  it('保存后重新加载仍然保留推理强度；缺失或非法的推理强度按默认处理', () => {
+    const a = store();
+    a.setOverride('botA:peer1', { provider: 'p', model: 'm', reasoningEffort: 'high' });
+
+    const b = store();
+    expect(b.getOverride('botA:peer1')).toEqual({ provider: 'p', model: 'm', reasoningEffort: 'high' });
+
+    // 旧版本写出的偏好文件没有推理强度；损坏的值不应被当成有效强度使用
+    writeFileSync(path, JSON.stringify({
+      overrides: {
+        'botA:peer1': { provider: 'p', model: 'm' },
+        'botA:peer2': { provider: 'p', model: 'm', reasoningEffort: 42 },
+        'botA:peer3': { provider: 'p', model: 'm', reasoningEffort: '' },
+      },
+    }), 'utf8');
+    const c = store();
+    for (const key of ['botA:peer1', 'botA:peer2', 'botA:peer3']) {
+      expect(c.getOverride(key)).toEqual({ provider: 'p', model: 'm' });
+    }
+  });
+});
+
 describe('PrefsStore 并发安全（E3）', () => {
   it('写前合并：后写实例保留磁盘上其他写者的条目（多实例共存）', () => {
     const a = store();
