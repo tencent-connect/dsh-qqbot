@@ -17,9 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - **Fixed sessions landing under "Ungrouped" after a model switch**: the session created by `/model` is now added to the QQBot workspace.
+- **Fixed missing option buttons on questions**: they were rejected by the QQ platform and fell back to plain text; they now show in DMs and group chats, and clicking one greys out the others.
+- **Button clicks are acknowledged before handling**: a click no longer keeps loading, even if handling fails.
+- **Quick-menu clicks no longer hang**: loading stops right away (the menu action is not wired up yet).
 
 ### Internal (developer-facing)
 
+- Interaction handling moved to `src/gateway/interaction-router.ts`: events are sorted by type, and only button clicks and quick-menu callbacks are acknowledged.
 - Adapted to host 0.3.0: `buildForkSeed` is read from the `@deepseek-ai/dsh-session` package root, `agentPresets.serviceFor` is resolved on every call, and 0.3.0-rc.1 is declared compatible.
 - Client dev dependencies moved to React 19.
 
