@@ -178,7 +178,7 @@ Turns triggered by QQ inbound always reply passively; service turns (e.g. schedu
 | `/new` (aliases `/reset` `/clear`) | Start a new session (clear context) |
 | `/compact` | Compact session history (replace old records with a summary) |
 | `/unarchive` (alias `/restore`) | Unarchive the current session (archived sessions process no messages) |
-| `/model` | View or switch model |
+| `/model` | View or switch model (`/model provider/model effort`; effort optional) |
 | `/preset` | View or switch agent preset (applies to new sessions) |
 | `/stop` | Abort the current generation |
 | `/bot-ping` | Network latency test (transport & processing time) |

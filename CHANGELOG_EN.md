@@ -17,11 +17,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- **Fixed sessions landing under "Ungrouped" after a model switch**: the session created by `/model` is now added to the QQBot workspace.
+- **Fixed sessions landing under "Ungrouped" after a model switch**: when `/model` has to rebuild the session, the new session is added to the QQBot workspace.
 - **Fixed missing option buttons on questions**: they were rejected by the QQ platform and fell back to plain text; they now show in DMs and group chats, and clicking one greys out the others.
 - **Button clicks are acknowledged before handling**: a click no longer keeps loading, even if handling fails.
 - **Quick-menu clicks no longer hang**: loading stops right away (the menu action is not wired up yet).
 - **Fixed idle sessions disappearing from the sidebar**: idle sessions are no longer evicted by default (`sessionIdleTimeout` defaults to `0`) and are managed by the host; eviction can still be enabled to bound memory.
+- **Fixed sessions ignoring a `/model` switch**: the model set for a conversation is now recorded in the session, so it is no longer overridden by the model the session used before.
+- **A `/model` switch no longer creates a new session**: the model now changes on the current session, as it does in the desktop app. The QQ conversation and the desktop sidebar always refer to the same session, the desktop model display follows the change, and switching no longer leaves an extra old session in the sidebar.
+- **Reasoning effort in `/model`**: `/model` lists the reasoning efforts the current model offers, with one-tap switching; `/model provider/model effort` sets both at once. When no effort is given, the session keeps the effort it already had, or falls back to the model default.
+- **`/model` checks before switching**: an unavailable model or reasoning effort is reported instead of "switched", and the reply states whether the new model already applies to the current session.
+- **Note: once a conversation has a `/model` setting, that setting wins.** Another model picked for the same session in the desktop app is changed back to the `/model` model after the plugin restarts or the session is restored.
 
 ### Internal (developer-facing)
 

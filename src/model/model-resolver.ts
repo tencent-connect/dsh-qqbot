@@ -15,14 +15,18 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { ImQQBotConfig } from '../config.ts';
 import type { Logger } from '../types.ts';
-import type { ModelRoute, ModelEntry } from './types.ts';
+import type { ModelRoute, ModelEntry, ReasoningEffortInfo } from './types.ts';
 import { PrefsStore } from './prefs-store.ts';
 import { SettingsReader } from './settings-reader.ts';
 
-/** ctx.llm 服务的最小接口（listProviders 同步，listModels 异步） */
+/** ctx.llm 服务的最小接口（listProviders 同步，listModels / resolveModelInfo 异步） */
 interface LlmServiceLike {
   listProviders(): Array<{ id: string; name: string }> | string[];
   listModels(providerId: string): Promise<readonly { id: string; name?: string }[]>;
+  /** 返回模型元数据；宿主 0.2.x 与 0.3.0 均提供，缺失时推理强度相关能力降级 */
+  resolveModelInfo?(providerId: string, modelId: string): Promise<{
+    reasoning?: { efforts: readonly { id: string; name: string }[]; defaultEffort?: string };
+  }>;
 }
 
 export class ModelResolver {
@@ -54,6 +58,11 @@ export class ModelResolver {
    */
   getEffectiveRoute(sessionKey: string): ModelRoute | undefined {
     return this.prefs.getOverride(sessionKey) ?? this.resolveDefault();
+  }
+
+  /** 该会话的 per-peer 模型偏好（`/model` 设置）；未设置返回 undefined */
+  getOverride(sessionKey: string): ModelRoute | undefined {
+    return this.prefs.getOverride(sessionKey);
   }
 
   /**
@@ -180,9 +189,15 @@ export class ModelResolver {
       for (const provider of providers) {
         const providerId = typeof provider === 'string' ? provider : provider.id;
         try {
+          const providerName = typeof provider === 'string' ? undefined : provider.name;
           const models = await llm.listModels(providerId);
           for (const model of models) {
-            entries.push({ provider: providerId, id: model.id, name: model.name });
+            entries.push({
+              provider: providerId,
+              ...(providerName === undefined ? {} : { providerName }),
+              id: model.id,
+              name: model.name,
+            });
           }
         } catch (err) {
           // 单个 provider 失败，跳过
@@ -199,6 +214,31 @@ export class ModelResolver {
     }
 
     return this.settings.readModels();
+  }
+
+  /**
+   * 列出某个模型可选的推理强度。
+   *
+   * 返回 undefined 表示无法得知（ctx.llm 不可用、宿主未提供 resolveModelInfo 或查询失败）；
+   * 模型不支持调节推理强度时返回空列表。调用方据此决定是拒绝还是放行设置。
+   */
+  async listReasoningEfforts(route: ModelRoute): Promise<ReasoningEffortInfo | undefined> {
+    const llm = this.getLlmService();
+    if (!llm || typeof llm.resolveModelInfo !== 'function') return undefined;
+    try {
+      const info = await llm.resolveModelInfo(route.provider, route.model);
+      const reasoning = info?.reasoning;
+      if (reasoning === undefined) return { efforts: [], defaultEffort: undefined };
+      return {
+        efforts: reasoning.efforts.map((effort) => ({ id: effort.id, name: effort.name })),
+        ...(reasoning.defaultEffort === undefined ? {} : { defaultEffort: reasoning.defaultEffort }),
+      };
+    } catch (err) {
+      this.logger?.debug(
+        `ModelResolver: 读取 ${route.provider}/${route.model} 的推理强度失败: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return undefined;
+    }
   }
 
   /**
