@@ -190,6 +190,56 @@ describe('OutboundRouter.routeStreamFrame', () => {
   });
 });
 
+describe('OutboundRouter: assistant/message 重放去重 (#142)', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const messageEvent = (text: string) => ({
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text }] } },
+  });
+
+  it('流式收尾后同一 assistant/message 重放：不静态重发全文', async () => {
+    const { outbound, bot, session } = setup();
+
+    outbound.routeStreamFrame('sess-qq', start('a1'));
+    outbound.routeStreamFrame('sess-qq', delta('a1', 'hello'));
+    await vi.advanceTimersByTimeAsync(200);
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, messageEvent('hello'));
+    await vi.advanceTimersByTimeAsync(0);
+    // 事件重放：同一轮同一条 assistant/message 第二次到达
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, messageEvent('hello'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(session.complete).toHaveBeenCalledTimes(1);
+    expect(bot.sendMarkdown).not.toHaveBeenCalled();
+  });
+
+  it('静态发送后同一 assistant/message 重放：只发一次', async () => {
+    const { outbound, bot } = setup({ record: createRecord(groupTarget) });
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, messageEvent('group reply'));
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, messageEvent('group reply'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(groupTarget, 'group reply');
+  });
+
+  it('同轮不同文本的第二条 assistant/message 照常发送', async () => {
+    const { outbound, bot } = setup({ record: createRecord(groupTarget) });
+
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, messageEvent('first'));
+    outbound.routeSessionEvent({ header: { id: 'sess-qq' } }, messageEvent('second'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(2);
+    expect(bot.sendMarkdown).toHaveBeenNthCalledWith(1, groupTarget, 'first');
+    expect(bot.sendMarkdown).toHaveBeenNthCalledWith(2, groupTarget, 'second');
+  });
+});
+
 describe('OutboundRouter: deliverables/presented', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
