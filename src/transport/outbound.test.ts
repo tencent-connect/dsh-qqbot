@@ -669,6 +669,7 @@ describe('OutboundRouter: turn/end blocked（归档门禁）', () => {
   });
 });
 describe('OutboundRouter: mirrorWeb（Web 提问镜像到 QQ）', () => {
+  const sid = { header: { id: 'sess-qq' } };
   const turnStart = { type: 'turn/start', data: { turn: 1 } };
   const userMessage = (
     source: Record<string, unknown>,
