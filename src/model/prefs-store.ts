@@ -90,6 +90,11 @@ export class PrefsStore {
     return this.sessionIds.get(sessionKey);
   }
 
+  /** 全部 sessionKey → sessionId 绑定的快照，供启动预热遍历。 */
+  listSessionIds(): Array<[string, string]> {
+    return [...this.sessionIds.entries()];
+  }
+
   /**
    * sessionId → sessionKey（O(1) 反向索引）。出站只拿到会话 id 时，用来找回 QQ 对端。
    * 只反映本进程内存视角；其他写者后写入的映射在下次 load 前不可见。
