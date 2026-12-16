@@ -155,17 +155,15 @@ describe('/sendfile（复用 qqbot_send_file 的路径白名单与分类发送�
     expect(sender.sendFile).not.toHaveBeenCalled();
   });
 
-  it('⑤ 鉴权不匹配身份 → authorized 返回拒绝文案（框架层拦截，handler 不执行）', () => {
+  it('⑤ 鉴权交给命令层统一入口（命令自身不再声明 authorized）', () => {
     const config = createConfig(tempDir(), {}, { c2cMode: 'allowlist', c2cAllow: ['u1'] });
     const cmd = command(config, createSender(), createLogger());
 
+    // scope 仍是 c2c：群里任何人都能 @bot 触发，等于把本机文件广播给全群
     expect(cmd.scope).toBe('c2c');
-    expect(cmd.authorized).toBeTypeOf('function');
-    const denied = cmd.authorized?.(makeCtx('/sendfile x', 'stranger'));
-    expect(denied).not.toBe(true);
-    expect(typeof denied).toBe('string');
-    // 名单内身份放行
-    expect(cmd.authorized?.(makeCtx('/sendfile x', 'u1'))).toBe(true);
+    // 上游 0.5.6 起鉴权由 buildCommandList 的统一 wrapper 执行
+    // （src/commands/index.ts: accountAccess.commandAccessError），命令不再自带 authorized
+    expect(cmd.authorized).toBeUndefined();
   });
 
   it('restrictPaths 关闭 → 白名单外的路径也可发送（开关真的生效，非恒拒绝）', async () => {
