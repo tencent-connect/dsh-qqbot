@@ -14,7 +14,6 @@
 import { existsSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import type { CommandDeps, CategorizedCommand } from './types.ts';
-import { commandAllowlistAuth } from './auth.ts';
 import { getScopePeer } from '../shared/index.ts';
 import type { SendFileConfig } from '../config.ts';
 import { isPathAllowed, resolveAgentCwd, sendMediaFile } from '../media/send-media.ts';
@@ -41,7 +40,6 @@ export function sendFileCommand({ config, logger, getMediaSender }: CommandDeps)
     category: 'qqbot',
     // 文件只发私聊：群里任何人都能 @bot 触发，等于把本机文件广播给全群
     scope: 'c2c',
-    authorized: commandAllowlistAuth(config, logger),
     description: '发送本机文件到当前私聊（路径受 sendFile.restrictPaths 白名单约束）',
     handler: async (cmdCtx) => {
       const raw = (cmdCtx.command?.raw ?? '').trim();
