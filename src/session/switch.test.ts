@@ -138,9 +138,11 @@ function createManager(
 }
 
 /** 模拟「下一条消息」：验证切换后 getOrCreate 会去 resume 新会话 */
-function createManagerWithResume(): { manager: InstanceType<typeof SessionManager>; registry: ReturnType<typeof createRegistry>['registry'] } {
+function createManagerWithResume(
+  ctx: Context = persistenceCtx(),
+): { manager: InstanceType<typeof SessionManager>; registry: ReturnType<typeof createRegistry>['registry'] } {
   const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
-  return { manager: createManager(registry), registry };
+  return { manager: createManager(registry, ctx), registry };
 }
 
 /** 从磁盘读回的绑定（模拟重启后仍生效） */
@@ -264,6 +266,29 @@ describe('switchSession', () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('not-found');
+    expect(persistedId()).toBeUndefined();
+  });
+
+  it('目标已归档 → archived 且不写绑定（提示先 /unarchive）', async () => {
+    const archivedCtx = {
+      get: (name: string) => {
+        if (name === 'sessionPersistence') {
+          return {
+            stat: async (id: string) => (STORED.some((s) => s.id === id) ? { header: { id } } : undefined),
+            list: async () => STORED.map((s) => ({ header: s, revision: 'r1' })),
+          };
+        }
+        if (name === 'workspaceRegistry') return { archivedSessionIds: ['session-aaaa'] };
+        return undefined;
+      },
+      on: vi.fn(),
+    } as unknown as Context;
+    const { manager } = createManagerWithResume(archivedCtx);
+
+    const result = await manager.switchSession('c2c', PEER, 'session-aaaa');
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toBe('archived');
     expect(persistedId()).toBeUndefined();
   });
 

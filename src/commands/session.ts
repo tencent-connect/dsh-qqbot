@@ -126,6 +126,10 @@ function switchFailureMessage(result: SwitchResult): string {
   switch (result.reason) {
     case 'busy':
       return '正在生成回复，无法切换会话，请等待本轮结束后再试';
+    case 'archived':
+      return '⚠️ 目标对话已归档，切过去也收不到回复。\n先切过去再用 /unarchive 恢复，或在桌面端「已归档」里恢复它。';
+    case 'in-use':
+      return '❌ 目标会话正被其他窗口占用（桌面端打开中，或上一次重载还没释放完）。\n等它关闭后再试。';
     case 'not-found':
       return `❌ ${result.message ?? '目标会话不存在'}\n发送 /switch 查看可切换列表`;
     default:

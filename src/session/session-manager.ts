@@ -1093,6 +1093,13 @@ export class SessionManager {
       return { ok: false, reason: 'not-found', message: `会话 ${targetSessionId} 不存在或不可绑定` };
     }
 
+    // 目标已归档：宿主 0.5.6 的归档门禁会拒绝它的一切回合，切过去也收不到回复，
+    // 所以在这里就拦住，让命令层提示用户先 /unarchive
+    if (this.host.isSessionArchived(targetSessionId)) {
+      this.logger.info(`switch target is archived: key=${key} target=${targetSessionId}`);
+      return { ok: false, reason: 'archived' };
+    }
+
     // 目标可能正被别的通道持有：绑定本身允许（= 把桥接搬过去），但要留痕——
     // 这条会话的 agent 此后被两处引用，任一通道回收都会释放它。
     const shared = this.findBySessionId(targetSessionId);

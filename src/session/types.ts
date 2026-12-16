@@ -208,4 +208,4 @@ export interface SwitchTarget {
 /** /switch 切换桥接目标的结果 */
 export type SwitchResult =
   | { ok: true; previous: string; target: string; unchanged?: boolean; title?: string }
-  | { ok: false; reason: 'busy' | 'not-found' | 'unavailable' | 'failed'; message?: string };
+  | { ok: false; reason: 'busy' | 'not-found' | 'archived' | 'in-use' | 'unavailable' | 'failed'; message?: string };
