@@ -8,6 +8,16 @@ import type { UserQuestion } from './question-channel.ts';
 import { BUTTONS_PER_ROW, buttonLabel, encodeButtonData } from './button-utils.ts';
 
 /**
+ * 问题卡片按钮的分组 ID：同一张卡片内的选项共享分组，点一个后其余变灰（单选互斥）。
+ *
+ * 平台对该字段有未公开的取值约束：实测 `q-<题号>` 这类较长、含 `-`/`_` 的值
+ * （如 `q-continue_or_cancel`）会被整条拒收并静默降级为纯文本（#56），而审批卡片的
+ * `'approval'` 可用，具体是长度还是字符导致尚未定位。题目身份由 button_data 的 `q`
+ * 携带，分组只需在卡片内一致，因此使用与 `'approval'` 同类的短纯字母值。
+ */
+export const QUESTION_BUTTON_GROUP_ID = 'question';
+
+/**
  * 为「单选、带选项」的问题构建内联键盘；不适用时返回 undefined。
  *
  * 多行多列布局：每行 BUTTONS_PER_ROW 个按钮，减少选项多时的刷屏。
@@ -39,7 +49,7 @@ export function buildKeyboard(question: UserQuestion): InlineKeyboard | undefine
             data: encodeButtonData({ t: 'question', q: question.id, i: idx }),
           },
           // 同一题的选项共享分组：点一个后其余变灰（单选互斥）
-          group_id: `q-${question.id}`,
+          group_id: QUESTION_BUTTON_GROUP_ID,
         };
       }),
     });

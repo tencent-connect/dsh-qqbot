@@ -13,6 +13,8 @@ import type { Context } from '@deepseek-ai/cordis';
 import { ConfigSchema, type ImQQBotConfig } from '../config.ts';
 import type { Logger, ReplyTarget } from '../types.ts';
 import type { DshAgent, DshAgentHandle, DshAgentRegistry } from './types.ts';
+import type { ModelSelectionLike } from './types.ts';
+import type { ModelRoute } from '../model/types.ts';
 
 const env = vi.hoisted(() => ({ home: '' }));
 
@@ -82,6 +84,7 @@ function fakeAgent(id: string): DshAgent {
     steer: vi.fn(),
     whenIdle: vi.fn(async () => {}),
     runMaintenance: vi.fn(async (task: (signal: AbortSignal) => Promise<unknown>) => task(new AbortController().signal)),
+    model: { select: vi.fn(), current: vi.fn(() => undefined) },
   } as unknown as DshAgent;
 }
 
@@ -468,6 +471,96 @@ describe('getOrCreate — 会话创建/恢复后挂载到对应工作区', () =>
     await vi.waitFor(() => expect(ws.attachSession).toHaveBeenCalledWith('session-current'));
     expect(workspaceRegistry.create).toHaveBeenCalledWith(join(env.home, 'workspace'), 'QQBot');
   });
+
+  it('换模型：宿主支持时在原会话上原地切换，不新建会话', async () => {
+    const ws = { path: join(env.home, 'workspace'), attachSession: vi.fn().mockResolvedValue(undefined) };
+    const workspaceRegistry = { create: vi.fn().mockResolvedValue(ws) };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManagerWithCtx(registry, workspaceCtx(workspaceRegistry));
+
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const sessionId = record.sessionId;
+
+    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p2', model: 'm2' });
+
+    expect(outcome).toEqual({ kind: 'in-place' });
+    // 会话 id 不变：桌面端侧边栏里仍是同一个会话，其模型显示随会话记录更新
+    expect(record.sessionId).toBe(sessionId);
+    expect(record.agent.model?.select).toHaveBeenCalledWith({ provider: 'p2', model: 'm2' });
+    expect(registry.create).toHaveBeenCalledTimes(1);
+    expect(ws.attachSession).toHaveBeenCalledTimes(1);
+  });
+
+  /** 让 create 产出的 agent 不带 model.select，模拟不支持原地切换的老宿主 */
+  function withoutModelSelect(registry: ReturnType<typeof createRegistry>['registry']): void {
+    registry.create.mockImplementation(async (options: { sessionId: string }) => {
+      const handle = fakeHandle(options.sessionId);
+      delete (handle.agent as unknown as { model?: unknown }).model;
+      return handle;
+    });
+  }
+
+  /** 已有一轮完成的对话：fork 需要找到 turn/end 才会重建，否则降级为 dispose
+   *（事件形态对齐宿主 SessionEventMap：真实 buildForkSeed 会读 data.turn） */
+  function withCompletedTurn(record: { agent: DshAgent }): void {
+    (record.agent.session as unknown as { snapshotEvents: () => unknown[] }).snapshotEvents = () => [
+      { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+      { type: 'turn/end', seq: 1, time: 2, data: { turn: 1, reason: { kind: 'completed' } } },
+    ];
+  }
+
+  it('老宿主没有 model.select：降级为 fork 重建，子会话同样挂载（否则落到侧边栏「未分组」）', async () => {
+    const ws = { path: join(env.home, 'workspace'), attachSession: vi.fn().mockResolvedValue(undefined) };
+    const workspaceRegistry = { create: vi.fn().mockResolvedValue(ws) };
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    withoutModelSelect(registry);
+    const manager = createManagerWithCtx(registry, workspaceCtx(workspaceRegistry));
+
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const parentId = record.sessionId;
+    withCompletedTurn(record);
+
+    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p2', model: 'm2' });
+
+    expect(record.sessionId).not.toBe(parentId);
+    expect(createdIds(registry)).toContain(record.sessionId);
+    await vi.waitFor(() => expect(ws.attachSession).toHaveBeenCalledWith(record.sessionId));
+    // 老宿主的子会话同样没有 model.select：新模型未能写进会话记录，调用方需据此如实回复
+    expect(outcome).toEqual({ kind: 'unrecorded' });
+    expect(workspaceRegistry.create).toHaveBeenCalledWith(join(env.home, 'workspace'), 'QQBot');
+  });
+
+  it('原地切换写入失败：同样降级为 fork 重建', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const manager = createManager(registry);
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const parentId = record.sessionId;
+    withCompletedTurn(record);
+    // 只有原会话的 select 失败；fork 出的子会话继承父会话的旧模型记录，必须由新会话自己写入
+    vi.mocked(record.agent.model!.select).mockImplementation(() => { throw new Error('boom'); });
+
+    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p2', model: 'm2' });
+
+    expect(outcome).toEqual({ kind: 'fork' });
+    expect(record.sessionId).not.toBe(parentId);
+    expect(createdIds(registry)).toContain(record.sessionId);
+    expect(record.agent.model?.select).toHaveBeenCalledTimes(1);
+    expect(record.agent.model?.select).toHaveBeenCalledWith({ provider: 'p2', model: 'm2' });
+  });
+
+  it('降级 fork 时没有已完成的轮次：释放当前会话，下一条消息重建', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    withoutModelSelect(registry);
+    const manager = createManagerWithCtx(registry, workspaceCtx({ create: vi.fn().mockResolvedValue({ path: join(env.home, 'workspace'), attachSession: vi.fn() }) }));
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+    const oldAgent = record.agent;
+
+    const outcome = await manager.setModelOverride('c2c', PEER, { provider: 'p2', model: 'm2' });
+
+    expect(outcome).toEqual({ kind: 'reset' });
+    expect(oldAgent.cancel).toHaveBeenCalled();
+    await expect(manager.getOrCreate('c2c', PEER, PEER, REPLY)).resolves.not.toBe(record);
+  });
 });
 
 describe('QQ prompt 注册生命周期（per-agent 安装 / 释放 / live 复用重装）', () => {
@@ -588,6 +681,92 @@ describe('QQ prompt 注册生命周期（per-agent 安装 / 释放 / live 复用
     // 失败不入表：同 agent 再次触发安装时重试（此处模拟再次 remove→复用）
     expect(manager.remove('c2c', PEER)).resolves.toBeUndefined();
     expect(created[0].sections.size).toBe(0);
+  });
+});
+
+describe('recordModelOverride（#150）', () => {
+  const OVERRIDE = { provider: 'p2', model: 'm2' };
+  const noSession = async ({ resumeSessionId }: { resumeSessionId: string }): Promise<DshAgentHandle> => {
+    throw notFound(resumeSessionId);
+  };
+
+  it('没有 /model 偏好时不往会话记录里写模型', async () => {
+    const { registry } = createRegistry(noSession);
+    const record = await createManager(registry).getOrCreate('c2c', PEER, PEER, REPLY);
+    expect(record.agent.model?.select).not.toHaveBeenCalled();
+  });
+
+  it('新建会话：/model 偏好写进会话记录', async () => {
+    const { registry } = createRegistry(noSession);
+    const manager = createManager(registry);
+    // 先在没有活跃会话时保存偏好，之后再打开会话
+    expect(await manager.setModelOverride('c2c', PEER, OVERRIDE)).toEqual({ kind: 'deferred' });
+
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    // 真实宿主下 current() 此时返回的是 agentOptions 回退值而非会话记录，不能据此跳过写入
+    expect(record.agent.model?.select).toHaveBeenCalledTimes(1);
+    expect(record.agent.model?.select).toHaveBeenCalledWith(OVERRIDE);
+  });
+
+  it('插件重启后恢复已有会话：重新把 /model 偏好写进会话记录', async () => {
+    const { registry } = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    // 上一次运行留下的状态：对话有 /model 偏好，且会话 id 已落盘
+    await createManager(registry).setModelOverride('c2c', PEER, OVERRIDE);
+    new PrefsStore().setSessionId(KEY, 'session-current');
+
+    const record = await createManager(registry).getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(registry.create).not.toHaveBeenCalled();
+    expect(record.agent.model?.select).toHaveBeenCalledWith(OVERRIDE);
+  });
+
+  /** 恢复一个「已记录模型选择」的会话：resume 产出的 agent 的 current() 返回该记录 */
+  async function resumeRecording(registry: ReturnType<typeof createRegistry>['registry'], recorded: ModelSelectionLike | undefined, route: ModelRoute) {
+    registry.resume.mockImplementation(async ({ resumeSessionId }: { resumeSessionId: string }) => {
+      const handle = fakeHandle(resumeSessionId);
+      vi.mocked(handle.agent.model!.current!).mockReturnValue(recorded);
+      return handle;
+    });
+    await createManager(registry).setModelOverride('c2c', PEER, route);
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const record = await createManager(registry).getOrCreate('c2c', PEER, PEER, REPLY);
+    return vi.mocked(record.agent.model!.select);
+  }
+
+  it('恢复会话时沿用会话记录里的推理强度，不把它重置为默认值', async () => {
+    // 用户曾在桌面端把该会话的推理强度设为 high；/model 偏好只指定了模型
+    const select = await resumeRecording(createRegistry(noSession).registry,
+      { provider: 'p2', model: 'm2', reasoningEffort: 'high' }, OVERRIDE);
+
+    expect(select).toHaveBeenCalledWith({ provider: 'p2', model: 'm2', reasoningEffort: 'high' });
+  });
+
+  it('偏好指定了推理强度，或会话记录的是另一个模型时，不沿用记录里的推理强度', async () => {
+    const explicit = await resumeRecording(createRegistry(noSession).registry,
+      { provider: 'p2', model: 'm2', reasoningEffort: 'high' }, { ...OVERRIDE, reasoningEffort: 'low' });
+    expect(explicit).toHaveBeenCalledWith({ provider: 'p2', model: 'm2', reasoningEffort: 'low' });
+
+    const otherModel = await resumeRecording(createRegistry(noSession).registry,
+      { provider: 'p1', model: 'm1', reasoningEffort: 'high' }, OVERRIDE);
+    expect(otherModel).toHaveBeenCalledWith(OVERRIDE);
+  });
+
+  it('写入失败不影响会话建立，只记一条告警', async () => {
+    const { registry } = createRegistry(noSession);
+    const logger = createLogger();
+    const manager = createManager(registry, logger);
+    manager.setModelOverride('c2c', PEER, OVERRIDE);
+    registry.create.mockImplementationOnce(async (options: { sessionId: string }) => {
+      const handle = fakeHandle(options.sessionId);
+      vi.mocked(handle.agent.model!.select).mockImplementation(() => { throw new Error('boom'); });
+      return handle;
+    });
+
+    const record = await manager.getOrCreate('c2c', PEER, PEER, REPLY);
+
+    expect(record.agent).toBeDefined();
+    expect(allLogText(logger)).toContain('failed to record model override');
   });
 });
 

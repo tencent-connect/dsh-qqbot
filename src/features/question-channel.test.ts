@@ -8,7 +8,7 @@ import {
   type UserQuestionResult,
   type QuestionSessionRecordLike,
 } from './question-channel.ts';
-import { buildKeyboard, formatQuestion } from './question-renderer.ts';
+import { buildKeyboard, formatQuestion, QUESTION_BUTTON_GROUP_ID } from './question-renderer.ts';
 import { parseAnswer } from './answer-parser.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
 
@@ -103,7 +103,8 @@ describe('buildKeyboard', () => {
     expect(btn?.action.type).toBe(1);
     expect(btn?.action.permission.type).toBe(2);
     // 单选互斥：同一题选项共享 group_id，点一个后其余变灰（action.type=1 才生效）
-    expect(btn?.group_id).toBe('q-q');
+    expect(btn?.group_id).toBe('question');
+    expect(kb?.content.rows[0]?.buttons[1]?.group_id).toBe('question');
     // 保留 click_limit=1（每人限点一次，与 openclaw 对齐）
     expect(btn?.action.click_limit).toBe(1);
     expect(btn?.render_data.label).toBe('A');
@@ -125,6 +126,16 @@ describe('buildKeyboard', () => {
   it('returns undefined for multi-select or no-options', () => {
     expect(buildKeyboard({ ...q2(), multiSelect: true })).toBeUndefined();
     expect(buildKeyboard({ id: 'q', question: 't' })).toBeUndefined();
+  });
+
+  it('keeps group_id a fixed short value for realistic question ids (#56)', () => {
+    // 真实题号可能很长（如 continue_or_cancel），拼进 group_id 会被平台拒收：分组值不能由题号派生
+    const kb = buildKeyboard({ id: 'continue_or_cancel', question: 't', options: [{ label: 'A' }, { label: 'B' }] });
+    const buttons = kb?.content.rows.flatMap((r) => r.buttons) ?? [];
+    expect(buttons).toHaveLength(2);
+    for (const btn of buttons) {
+      expect(btn.group_id).toBe(QUESTION_BUTTON_GROUP_ID);
+    }
   });
 });
 
@@ -234,6 +245,35 @@ describe('QuestionChannel.askViaQQ', () => {
     await sleep(20);
     ac.abort();
     await expect(p).rejects.toThrow('aborted');
+  });
+
+  it('host timed wait expiry: notifies QQ and rejects (the model continues without an answer)', async () => {
+    const sent: SentMessage[] = [];
+    const ch = new QuestionChannel(createManager(), createSender(sent), { requireMention: false, askTimeoutMs: 60_000 }, createLogger());
+    const ac = new AbortController();
+    const p = startAsk(ch, 'c2c', 'U1', [q2()], ac.signal);
+    await sleep(20);
+    // 对齐宿主 askTimed：窗口结束后以 ASK_TIMED_OUT 为 reason 中止请求的 signal
+    ac.abort(Object.assign(new Error('ask_user_question timed out before the user answered'), { code: 'ASK_TIMED_OUT' }));
+    await expect(p).rejects.toThrow('aborted');
+
+    const notices = sent.filter((s) => s.text.includes('等待已超时'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.text).toContain('任务将继续进行');
+    // 问题已不可作答：迟到的回答不再推进
+    expect(ch.tryAnswer('c2c', 'U1', '1')).toBe(false);
+  });
+
+  it('a plain abort (turn cancelled) sends no notice', async () => {
+    const sent: SentMessage[] = [];
+    const ch = new QuestionChannel(createManager(), createSender(sent), { requireMention: false, askTimeoutMs: 60_000 }, createLogger());
+    const ac = new AbortController();
+    const p = startAsk(ch, 'c2c', 'U1', [q2()], ac.signal);
+    p.catch(() => {});
+    await sleep(20);
+    ac.abort();
+    await sleep(20);
+    expect(sent.some((s) => s.text.includes('超时'))).toBe(false);
   });
 
   it('supersedes a previous pending question for the same session', async () => {

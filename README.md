@@ -7,6 +7,7 @@
 [![npm version](https://img.shields.io/npm/v/@tencent-connect/dsh-qqbot)](https://www.npmjs.com/package/@tencent-connect/dsh-qqbot)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/tencent-connect/dsh-qqbot)](https://github.com/tencent-connect/dsh-qqbot)
+[![GitHub forks](https://img.shields.io/github/forks/tencent-connect/dsh-qqbot?style=social)](https://github.com/tencent-connect/dsh-qqbot/forks?include=active)
 [![QQ Bot](https://img.shields.io/badge/QQ_Bot-API_v2-red)](https://bot.q.qq.com/wiki/)
 
 <br/>
@@ -98,13 +99,13 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `provider` | string | `deepseek-official` | LLM 提供商名称 |
 | `model` | string | `deepseek-chat` | 模型名称 |
 | `preset` | string | - | Agent preset id |
-| `cwd` | string | `process.cwd()` | Agent 工作目录 |
+| `cwd` | string | `~/.dsh-qqbot/workspace` | Agent 工作目录；可在设置页修改，支持绝对路径或 `~` 开头 |
 | `requireMention` | boolean | `true` | 群聊是否需要 @bot 才触发 |
 | `groupPrompt` | string | - | 群聊额外 system prompt |
 | `directPrompt` | string | - | 私聊额外 system prompt |
 | `textChunkLimit` | number | `4500` | 单条消息最大字符数 |
 | `streaming` | boolean | `true` | 是否启用流式输出（群聊始终不启用） |
-| `sessionIdleTimeout` | number | `1800000` | 会话闲置超时(ms)，默认 30 分钟；`<=0` 表示不回收 |
+| `sessionIdleTimeout` | number | `0` | 会话闲置超时(ms)；`<=0` 表示不回收（默认，会话由宿主管控），可在设置页开关并选择时长。开启后，闲置的会话会被卸载，宿主侧边栏里对应的会话会消失，直到该对话再来一条消息 |
 | `processingTimeoutMs` | number | `1800000` | 处理超时(ms)，超时中断当前 turn；`<=0` 表示不超时 |
 | `maxQueue` | number | `20` | 并发队列最大长度（queue 模式忙时缓冲合并上限） |
 | `messageHandlingMode` | `queue`/`interrupt` | `queue` | 消息处理方式：排队／插话 |
@@ -177,7 +178,7 @@ QQ 入站触发的回合始终被动回复；定时任务等服务回合始终�
 | `/new`（别名 `/reset` `/clear`） | 开始新会话（清空上下文） |
 | `/compact` | 压缩会话历史（摘要替换旧记录，保留上下文） |
 | `/unarchive`（别名 `/restore`） | 取消归档当前会话（归档后消息不会被处理） |
-| `/model` | 查看或切换模型 |
+| `/model` | 查看或切换模型（`/model 提供方/模型 推理强度`，推理强度可选） |
 | `/preset` | 查看或切换 agent preset（新会话生效） |
 | `/sessions` | 按工作区分组查看会话（显示会话标题），点击序号切换会话或在指定工作区开新会话；其他 QQ 用户/群占用的会话会锁定 |
 | `/permission` | 查看或切换会话权限（read-only / workspace-write / danger-full-access） |
@@ -202,29 +203,48 @@ QQ 群聊和私聊的补充提示词按当前 Agent 作用域加载，恢复会�
 - **声明式依赖** — `inject = ['agents']`，不直接耦合其他插件
 - **会话隔离** — 每个 QQ 私聊用户/群聊各一个独立 Agent
 - **Preset 支持** — 可通过 `agent-presets` 服务挂载预设（工具集、prompt 等）
-- **闲置回收** — 超时自动 dispose Agent，防止内存泄漏（回收后仍可按会话映射主动推送）
+- **闲置回收（默认关闭）** — 可配置超时后自动 dispose Agent 以控制内存；会话默认常驻，由宿主管控
 - **Markdown 输出** — 回复以 Markdown 格式发送，支持代码块/表格感知切分
 - **图片理解** — 支持 `qqbot_describe_image` 视觉理解，可分析用户发送的图片
 - **附件发送** — 支持 `qqbot_send_file` 将本地文件发送给用户（默认启用路径白名单）
 - **问答互动** — 支持 `ask_user_question`，单选生成内联按钮（点一个其余变灰）、多选回复编号，逐题推进 + 问题级超时
 - **操作确认** — 支持 `approval/request`，关键操作通过「允许/拒绝」按钮请求用户确认
 
-## 本地开发
+## 二次开发
+
+欢迎 fork 本仓库进行改造。
 
 ```bash
-# 安装依赖
-pnpm install
+# 1. Fork 后 clone
+git clone https://github.com/<你的用户名>/dsh-qqbot.git
+cd dsh-qqbot
 
-# 构建
-pnpm build
+# 2. 安装依赖并构建
+pnpm install && pnpm build
 
-# 开发模式（watch）
+# 3. 开发模式（watch，改动即时生效）
 pnpm dev
 
-# 用 --patch 方式调试
-export QQBOT_APPID="xxx" QQBOT_SECRET="xxx"
-npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
+# 4. 用 --patch 在真实环境调试
+export QQBOT_APPID="你的AppID" QQBOT_SECRET="你的AppSecret"
+npx @deepseek-ai/dsh web --patch ./cordis.dev.yml
+
+# 5. 运行测试
+pnpm test
 ```
+
+### 改动去向
+
+| 改动类型 | 建议路径 |
+|---------|---------|
+| bug 修复、通用能力增强 | 提 PR 回上游 |
+| 私有定制（自定义 prompt、工具集） | fork 独立维护，或优先尝试 preset（`agent-presets`）免改代码 |
+
+## 社区衍生项目
+
+想看大家 fork 后做了什么？GitHub 的 fork 网络页支持只显示有独立提交的活跃 fork：
+
+**[查看活跃的 fork](https://github.com/tencent-connect/dsh-qqbot/forks?include=active&sort=stargazers)**
 
 ## License
 

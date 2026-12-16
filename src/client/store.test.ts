@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getBindSnapshot, recheckBindState, subscribeBindStore } from './store.ts';
 import { BIND_METHODS, BIND_RPC_ENDPOINT, RPC_ERROR_CODES } from '../shared/rpc-protocol.ts';
 import { RpcError, type RpcResultLike } from './rpc.ts';
+import type { BotConnectionInfo } from '../shared/bind-protocol.ts';
 
 // 断言失败也保证退订：store 是模块级单例，监听器泄漏会级联污染后续用例
 const stops: Array<() => void> = [];
@@ -65,15 +66,15 @@ describe('bind store', () => {
     expect(rpcCall).toHaveBeenCalledWith(BIND_RPC_ENDPOINT, BIND_METHODS.state, {}, 10_000, expect.any(AbortSignal));
 
     first();
-    await vi.advanceTimersByTimeAsync(30000);
-    // bound 稳定态 30s 节拍，仍恰好一次
+    await vi.advanceTimersByTimeAsync(10000);
+    // bound 且在线（无 connection 字段）按 10s 降频：t=10s 一次
     expect(rpcCall).toHaveBeenCalledTimes(2);
 
     second();
     await vi.advanceTimersByTimeAsync(120000);
     // 最后一个退订后轮询器停止
     expect(rpcCall).toHaveBeenCalledTimes(2);
-    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: null });
+    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: null, offline: false });
   });
 
   it('clears the old account before remount and does not restore it on a failed first read', async () => {
@@ -82,13 +83,13 @@ describe('bind store', () => {
     const stop = track(() => {});
     await vi.advanceTimersByTimeAsync(0);
     stop();
-    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: null });
+    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: null, offline: false });
 
     rpc.impl = async () => { throw new Error('network'); };
     track(() => {});
     expect(getBindSnapshot().state).toBeNull();
     await vi.advanceTimersByTimeAsync(0);
-    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: 'network' });
+    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: 'network', offline: false });
 
     rpc.impl = async () => ({ ok: true, value: { phase: 'bound', appId: 'new-bot' } });
     recheckBindState();
@@ -104,7 +105,7 @@ describe('bind store', () => {
     stop();
     resolve!(bound);
     await vi.advanceTimersByTimeAsync(0);
-    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: null });
+    expect(getBindSnapshot()).toEqual({ state: null, gone: false, error: null, offline: false });
 
     rpc.impl = () => notFound();
     track(() => {});
@@ -143,7 +144,7 @@ describe('bind store', () => {
 
     track(() => {});
     await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(30000);
+    await vi.advanceTimersByTimeAsync(10000);
     expect(rpcCall).toHaveBeenCalledTimes(2);
 
     // 解绑等动作后 recheck：立即重轮询，收敛窗口内按 2s 快节拍
@@ -152,6 +153,148 @@ describe('bind store', () => {
     expect(rpcCall).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(1000);
     expect(rpcCall).toHaveBeenCalledTimes(4);
+  });
+
+  it('polls quickly while the gateway is not online and slows down once online', async () => {
+    vi.useFakeTimers();
+    let connection: BotConnectionInfo = { state: 'connecting', since: 1 };
+    rpc.impl = async () => ({ ok: true, value: { phase: 'bound' as const, appId: 'bot', connection } });
+    const { rpcCall } = await import('./rpc.ts');
+    const stop = track(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getBindSnapshot().state).toMatchObject({ connection: { state: 'connecting' } });
+
+    // 连接中按 2s 快节拍
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(rpcCall).toHaveBeenCalledTimes(2);
+    connection = { state: 'connecting', since: 1, attempts: 1, reason: '连接已断开' };
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(getBindSnapshot().state).toMatchObject({ connection: { state: 'connecting', attempts: 1, reason: '连接已断开' } });
+
+    // 放弃重连（离线）同样是快节拍，尽快反映恢复
+    connection = { state: 'disconnected', since: 1, attempts: 2, reason: '机器人已被封禁，请到 QQ 开放平台确认账号状态' };
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(rpcCall).toHaveBeenCalledTimes(4);
+
+    // 恢复在线后降频到 10s
+    connection = { state: 'connected', since: 5, ping: 20 };
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(getBindSnapshot().state).toMatchObject({ connection: { state: 'connected', ping: 20 } });
+    const online = vi.mocked(rpcCall).mock.calls.length;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(vi.mocked(rpcCall).mock.calls.length).toBe(online);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(vi.mocked(rpcCall).mock.calls.length).toBe(online + 1);
+    stop();
+  });
+
+  it('republishes when only the latency changed so the displayed ping stays current', async () => {
+    vi.useFakeTimers();
+    let connection: BotConnectionInfo = { state: 'connected', since: 1, ping: 20 };
+    rpc.impl = async () => ({ ok: true, value: { phase: 'bound' as const, appId: 'bot', connection } });
+    let notified = 0;
+    track(() => { notified += 1; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notified).toBe(1);
+    const before = getBindSnapshot().state;
+
+    // 状态不变：两次轮询之间保持同一个快照引用
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(notified).toBe(1);
+    expect(getBindSnapshot().state).toBe(before);
+
+    connection = { ...connection, ping: 25 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(notified).toBe(2);
+    expect(getBindSnapshot().state).toMatchObject({ connection: { ping: 25 } });
+  });
+
+  it('refreshes immediately when the page becomes visible again', async () => {
+    vi.useFakeTimers();
+    const visibilityListeners: Array<() => void> = [];
+    const documentStub = {
+      hidden: true,
+      addEventListener: (_type: string, listener: () => void) => { visibilityListeners.push(listener); },
+    };
+    vi.stubGlobal('document', documentStub);
+    try {
+      const connection: BotConnectionInfo = { state: 'connected', since: 1 };
+      rpc.impl = async () => ({ ok: true, value: { phase: 'bound' as const, appId: 'bot', connection } });
+      const { rpcCall } = await import('./rpc.ts');
+      track(() => {});
+      // 隐藏期间不请求，只按节拍重排
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpcCall).not.toHaveBeenCalled();
+
+      // 切回可见：不等下一个 10s 节拍，立即拉一次
+      documentStub.hidden = false;
+      visibilityListeners[0]!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(rpcCall).toHaveBeenCalledTimes(1);
+      expect(getBindSnapshot().state).toMatchObject({ connection: { state: 'connected' } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('flags the snapshot the moment the browser reports an outage, and refreshes on recovery', async () => {
+    vi.useFakeTimers();
+    const networkListeners = new Map<string, () => void>();
+    const navigatorStub = { onLine: true };
+    vi.stubGlobal('navigator', navigatorStub);
+    vi.stubGlobal('addEventListener', (type: string, listener: () => void) => { networkListeners.set(type, listener); });
+    vi.stubGlobal('removeEventListener', (type: string) => { networkListeners.delete(type); });
+    try {
+      const connection: BotConnectionInfo = { state: 'connected', since: 1 };
+      rpc.impl = async () => ({ ok: true, value: { phase: 'bound' as const, appId: 'bot', connection } });
+      const { rpcCall } = await import('./rpc.ts');
+      let notified = 0;
+      track(() => { notified += 1; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getBindSnapshot().offline).toBe(false);
+      expect(networkListeners.has('offline')).toBe(true);
+
+      // 断网：SDK 仍报在线（心跳还没超时），快照立即标记，不发请求
+      navigatorStub.onLine = false;
+      const calls = vi.mocked(rpcCall).mock.calls.length;
+      networkListeners.get('offline')!();
+      expect(notified).toBe(2);
+      expect(getBindSnapshot().offline).toBe(true);
+      expect(getBindSnapshot().state).toMatchObject({ connection: { state: 'connected' } });
+      expect(vi.mocked(rpcCall).mock.calls.length).toBe(calls);
+
+      // 恢复：不等下一个 10s 节拍，立即拉一次
+      navigatorStub.onLine = true;
+      networkListeners.get('online')!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getBindSnapshot().offline).toBe(false);
+      expect(vi.mocked(rpcCall).mock.calls.length).toBe(calls + 1);
+
+      // 最后一个退订：摘掉监听
+      stops.pop()!();
+      expect(networkListeners.size).toBe(0);
+    } finally {
+      while (stops.length > 0) stops.pop()!();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('aligns the offline flag with the browser on every poll even without an event', async () => {
+    vi.useFakeTimers();
+    const navigatorStub = { onLine: true };
+    vi.stubGlobal('navigator', navigatorStub);
+    try {
+      rpc.impl = async () => bound;
+      track(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getBindSnapshot().offline).toBe(false);
+
+      navigatorStub.onLine = false;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(getBindSnapshot().offline).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('notifies subscribers on changes and keeps the snapshot identity between them', async () => {

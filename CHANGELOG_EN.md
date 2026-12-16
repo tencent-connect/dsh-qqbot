@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
+- **FAQ link in settings**: a "FAQ" link now sits next to the version number in the top-right corner of the account card and opens the official QQ Bot FAQ in a new window; the settings section, main panel, and sidebar bind page share the same entry.
+- **Support for the dsh 0.3.0-rc.1 host**: the plugin loads and works on 0.3.0-rc.1; 0.2.x hosts are unaffected.
+- **Notice when a question wait expires**: after the `ask_user_question` wait runs out (120 seconds by default), QQ gets a one-line notice and the task goes on.
+- **Idle session eviction configurable in settings**: a "Evict idle sessions" switch under Basics lets you turn eviction on and choose how long a session may sit idle from a list of presets, with no need to edit the config file by hand.
 - **New `/pwd` command**: one command confirms which workspace and session you are in, rendered like the reply header (`**Workspace - Session**`); it still works after the session was evicted for idleness.
 - **Switching no longer cancels a running reply**: while the current session is still generating, `/sessions` (and starting a new session) is refused with a hint to `/stop`, so a half-finished answer is not thrown away — matching `/compact` behavior.
 - **`/sessions` also works without the workspace service**: on deployments that do not compose it, the list falls back to a flat list of stored sessions (sub-agent sessions excluded) instead of workspace groups.
@@ -18,6 +22,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Replies carry a session title header**: every reply starts with a bold `**Workspace - Session**` line, keeping you oriented across long conversations and workspaces; it is omitted until a title exists, survives streaming retries, and `/bot-status` shows the title too.
 - **New `/sessions` command**: lists sessions grouped by workspace (mirroring the desktop sidebar's workspace→session tree); click an index to switch sessions or start a new one in a chosen workspace — context and the on-disk working directory follow the switch. Sessions already bound to another QQ user or group are marked and cannot be switched into. Rows show the session title (the host `session/title` projection, falling back to the first user message or the session id) so names match the desktop.
 - **New `/permission` command**: view or switch the current session's permission (read-only / workspace-write / danger-full-access); takes effect immediately, survives restarts, and carries over to new sessions started via `/new`; dangerous combinations such as `danger-full-access` come with a prominent warning.
+
+### Fixed
+
+- **Fixed sessions landing under "Ungrouped" after a model switch**: when `/model` has to rebuild the session, the new session is added to the QQBot workspace.
+- **Fixed missing option buttons on questions**: they were rejected by the QQ platform and fell back to plain text; they now show in DMs and group chats, and clicking one greys out the others.
+- **Button clicks are acknowledged before handling**: a click no longer keeps loading, even if handling fails.
+- **Quick-menu clicks no longer hang**: loading stops right away (the menu action is not wired up yet).
+- **Fixed idle sessions disappearing from the sidebar**: idle sessions are no longer evicted by default (`sessionIdleTimeout` defaults to `0`) and are managed by the host; eviction can still be enabled to bound memory.
+- **Fixed sessions ignoring a `/model` switch**: the model set for a conversation is now recorded in the session, so it is no longer overridden by the model the session used before.
+- **A `/model` switch no longer creates a new session**: the model now changes on the current session, as it does in the desktop app. The QQ conversation and the desktop sidebar always refer to the same session, the desktop model display follows the change, and switching no longer leaves an extra old session in the sidebar.
+- **Reasoning effort in `/model`**: `/model` lists the reasoning efforts the current model offers, with one-tap switching; `/model provider/model effort` sets both at once. When no effort is given, the session keeps the effort it already had, or falls back to the model default.
+- **`/model` checks before switching**: an unavailable model or reasoning effort is reported instead of "switched", and the reply states whether the new model already applies to the current session.
+- **Note: once a conversation has a `/model` setting, that setting wins.** Another model picked for the same session in the desktop app is changed back to the `/model` model after the plugin restarts or the session is restored.
+- **`qqbot_send_file` only sends to the current conversation**: `target` now has to be the user or group of the current conversation. Before, a regular desktop session could use it to send files to any QQ user or group.
+
+### Internal (developer-facing)
+
+- Interaction handling moved to `src/gateway/interaction-router.ts`: events are sorted by type, and only button clicks and quick-menu callbacks are acknowledged.
+- Adapted to host 0.3.0: `buildForkSeed` is read from the `@deepseek-ai/dsh-session` package root, `agentPresets.serviceFor` is resolved on every call, and 0.3.0-rc.1 is declared compatible.
+- Client dev dependencies moved to React 19.
+
+## [0.5.6] - 2026-12-07
+
+### New Features
+
+- **Bot connection status in settings**: the status dot comes from the SDK's connection state and distinguishes online, connecting, reconnecting and offline. While something is wrong it shows which reconnect attempt this is and why; online it shows the heartbeat latency; a local network outage is reported at once, and wrong credentials lead to unbinding and binding again by QR code.
+- **Upgraded the QQ Bot SDK to 1.1.0**: connection state (startup, session resume, reconnect backoff) is owned by the SDK together with the disconnect reason; the plugin only reads it instead of stitching events together.
+- **Configurable vision in settings**: a new "Vision" switch and "Vision model" dropdown pick a model as `provider/model`; candidates are grouped by provider like the model dropdown, with an image-support label on each model. Models outside the catalog can still be typed by hand.
+- **Configurable extra send directories in settings**: "Extra allowed directories" is a list you add to one entry at a time (press Enter to append, with inline format errors); directories are absolute or start with `~`, the bot can send files from them, and the remaining `sendFile` settings are left untouched.
+- **Editable working directory in settings**: "Agent working directory" can now be edited directly in settings, accepting an absolute path or one starting with `~`; leave it blank to use the default directory.
 - **Switchable message handling mode**: a new message handling mode dropdown in settings defaults to **queue** (new messages are handled after the current task finishes); switch to **interrupt** to have new messages injected into the running task immediately instead of queuing.
 - **One shared state across surfaces**: the settings section, main panel, and sidebar bind page share a single status poller — multiple open pages no longer issue duplicate requests, phases stay consistent across surfaces during hot-reload windows, and polling pauses while the page is hidden.
 - **Pairing codes for allowlists**: generate a 10-minute code in account settings and have users send it to the bot in the matching chat to join the DM/group/command roster; one code admits multiple people, with manual OpenID bulk-adding and copy/export as well. After an identity is removed, codes issued before the removal can no longer re-add it.

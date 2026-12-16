@@ -7,6 +7,7 @@
 [![npm version](https://img.shields.io/npm/v/@tencent-connect/dsh-qqbot)](https://www.npmjs.com/package/@tencent-connect/dsh-qqbot)
 [![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/tencent-connect/dsh-qqbot)](https://github.com/tencent-connect/dsh-qqbot)
+[![GitHub forks](https://img.shields.io/github/forks/tencent-connect/dsh-qqbot?style=social)](https://github.com/tencent-connect/dsh-qqbot/forks?include=active)
 [![QQ Bot](https://img.shields.io/badge/QQ_Bot-API_v2-red)](https://bot.q.qq.com/wiki/)
 
 <br/>
@@ -98,13 +99,13 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `provider` | string | `deepseek-official` | LLM provider name |
 | `model` | string | `deepseek-chat` | Model name |
 | `preset` | string | - | Agent preset id |
-| `cwd` | string | `process.cwd()` | Agent working directory |
+| `cwd` | string | `~/.dsh-qqbot/workspace` | Agent working directory; editable in settings, accepts an absolute path or one starting with `~` |
 | `requireMention` | boolean | `true` | Whether group messages require @bot to trigger |
 | `groupPrompt` | string | - | Extra system prompt for group chats |
 | `directPrompt` | string | - | Extra system prompt for direct chats |
 | `textChunkLimit` | number | `4500` | Max chars per message |
 | `streaming` | boolean | `true` | Enable streaming output (always disabled in groups) |
-| `sessionIdleTimeout` | number | `1800000` | Session idle timeout (ms), default 30 min; `<=0` disables eviction |
+| `sessionIdleTimeout` | number | `0` | Session idle timeout (ms); `<=0` disables eviction (the default; sessions are managed by the host); can be toggled with a preset duration in the settings page. When enabled, an idle session is disposed and disappears from the host sidebar until its next message |
 | `processingTimeoutMs` | number | `1800000` | Processing timeout (ms), aborts the current turn; `<=0` disables it |
 | `maxQueue` | number | `20` | Max concurrent queue length (merge-buffer cap in queue mode) |
 | `messageHandlingMode` | `queue`/`interrupt` | `queue` | How new messages are handled while a task is running |
@@ -177,7 +178,7 @@ Turns triggered by QQ inbound always reply passively; service turns (e.g. schedu
 | `/new` (aliases `/reset` `/clear`) | Start a new session (clear context) |
 | `/compact` | Compact session history (replace old records with a summary) |
 | `/unarchive` (alias `/restore`) | Unarchive the current session (archived sessions process no messages) |
-| `/model` | View or switch model |
+| `/model` | View or switch model (`/model provider/model effort`; effort optional) |
 | `/preset` | View or switch agent preset (applies to new sessions) |
 | `/sessions` | Browse sessions grouped by workspace (rows show session titles); switch by index or start a new session in a workspace; sessions owned by another QQ user/group are locked |
 | `/permission` | View or switch session permission (read-only / workspace-write / danger-full-access) |
@@ -200,29 +201,54 @@ Resolution strategy: in-process reuse → persisted resume → fresh create.
 - **Declarative dependencies** — `inject = ['agents']`, no direct coupling to other plugins
 - **Session isolation** — one independent Agent per QQ direct user / group
 - **Preset support** — mount presets (toolkits, prompts, etc.) via the `agent-presets` service
-- **Idle eviction** — idle Agents are disposed after timeout to prevent leaks (proactive push still resolves the peer from the session mapping)
+- **Idle eviction (off by default)** — optionally dispose idle Agents after a timeout to bound memory; sessions otherwise stay resident and are managed by the host
 - **Markdown output** — replies sent as Markdown with code-block/table-aware chunking
 - **Image understanding** — supports `qqbot_describe_image` vision to analyze images sent by users
 - **File sending** — supports `qqbot_send_file` to send local files to users (path allowlist enabled by default)
 - **Question interaction** — supports `ask_user_question` with inline keyboard buttons (mutually exclusive) or numbered replies, one question at a time with timeout
 - **Approval confirmation** — supports `approval/request` to ask for user confirmation on critical actions via allow/deny buttons
 
-## Local Development
+## Contributing / Forking
+
+Fork away — this repo is MIT licensed and happy to take changes.
 
 ```bash
-# Install dependencies
-pnpm install
+# 1. Fork, then clone
+git clone https://github.com/<your-username>/dsh-qqbot.git
+cd dsh-qqbot
 
-# Build
-pnpm build
+# 2. Install dependencies and build
+pnpm install && pnpm build
 
-# Dev mode (watch)
+# 3. Dev mode (watch, rebuilds on change)
 pnpm dev
 
-# Debug via --patch
-export QQBOT_APPID="xxx" QQBOT_SECRET="xxx"
-npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
+# 4. Debug in a real environment via --patch
+export QQBOT_APPID="yourAppID" QQBOT_SECRET="yourAppSecret"
+npx @deepseek-ai/dsh web --patch ./cordis.dev.yml
+
+# 5. Run tests
+pnpm test
 ```
+
+### Where your changes should go
+
+| Type of change | Suggested path |
+|----------------|----------------|
+| Bug fixes, general improvements | PR back to upstream |
+| Private customization (custom prompts, toolsets) | Maintain your own fork, or try presets (`agent-presets`) first — no code changes needed |
+
+### Publishing your own fork
+
+- The `@tencent-connect` npm scope is protected; publish under your own scope (e.g. `@yourname/dsh-qqbot-xxx`)
+- Update the `name`, `repository`, `homepage` and `bugs` fields in `package.json`
+- Keep the MIT license and the original copyright notice
+
+## Community Forks
+
+Curious what others built on top? GitHub's fork network can filter to forks with commits ahead of upstream:
+
+**[Browse active forks](https://github.com/tencent-connect/dsh-qqbot/forks?include=active&sort=stargazers)**
 
 ## License
 

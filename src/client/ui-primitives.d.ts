@@ -70,6 +70,22 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
 
   export function Switch(props: SwitchProps): ReactElement;
 
+  export type TooltipSide = 'top' | 'right' | 'bottom' | 'left';
+
+  export interface TooltipProps {
+    label: string;
+    side?: TooltipSide;
+    /** 渲染到 document.body，避免被裁剪容器或层叠上下文遮住 */
+    portal?: boolean;
+    /** 点击/触屏点按也可固定气泡以便阅读 */
+    openOnClick?: boolean;
+    maxWidth?: number;
+    /** 锚点元素，必填：宿主直接克隆该元素并挂载事件 */
+    children: ReactElement;
+  }
+
+  export function Tooltip(props: TooltipProps): ReactElement;
+
   export interface SegmentedControlOption<Value extends string> {
     value: Value;
     label: string;
@@ -123,5 +139,6 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const IconChevronDownOutlineRegular: Icon;
   export const IconCopyOutlineRegular: Icon;
   export const IconDownloadOutlineRegular: Icon;
+  export const IconInfoOutlineRegular: Icon;
   export const IconPlusOutlineRegular: Icon;
 }

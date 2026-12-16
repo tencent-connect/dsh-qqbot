@@ -18,46 +18,44 @@ import type { ToolsRegistryLike } from '../transport/tool-presenter.ts';
 import type { QQBotSender } from '../transport/outbound-buffer.ts';
 import { QuestionChannel } from '../features/question-channel.ts';
 import { ApprovalChannel, type ApprovalChannelContext } from '../features/approval-channel.ts';
-import { decodeButtonData } from '../features/button-utils.ts';
+import { handleInteractionEvent } from './interaction-router.ts';
 import { buildUserAgent } from '../shared/index.ts';
 import type { ImQQBotConfig } from '../config.ts';
 import type { ChatScope, Logger } from '../types.ts';
 import { AccountAccessService } from '../runtime/account-service.ts';
 import { createAccountRpcHandler } from '../runtime/account-routes.ts';
+import { createConfigRpcHandler } from '../runtime/config-routes.ts';
+import { createModelOptionsProvider } from '../runtime/model-options.ts';
 import { registerPluginRpc } from '../rpc-carrier.ts';
-import { ACCOUNT_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
+import { ACCOUNT_RPC_ENDPOINT, CONFIG_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
 import { describeCommands } from '../commands/index.ts';
 import { setupMiddlewares } from './middleware-setup.ts';
 import { startMediaCleanup } from '../media/media-cleaner.ts';
+import type { ConnectionStatus } from './connection-status.ts';
 import { ensureVisionInputModal, registerDescribeImageTool } from '../media/vision-tool.ts';
 import { registerSendFileTool, type MediaSenderLike } from '../media/send-file-tool.ts';
 import { DeliverablesDeliverer } from '../transport/deliverables.ts';
-
-/**
- * interaction 统一分发器：按 button_data 的顶层 `t` 判别字段，路由到对应
- * channel（question / approval）。QQ 只有一个 interaction 入口，集中路由
- * 避免多通道各自 try 导致误判。
- */
-function dispatchInteraction(event: InteractionEvent, manager: SessionManager): boolean {
-  const raw = event.data?.resolved?.button_data;
-  if (!raw) return false;
-  const button = decodeButtonData(raw);
-  if (!button) return false;
-  if (button.t === 'question') return manager.questionChannel?.handleInteraction(event) ?? false;
-  if (button.t === 'approval') return manager.approvalChannel?.handleInteraction(event) ?? false;
-  return false;
-}
 
 export async function bootstrapGateway(
   ctx: Context,
   agents: DshAgentRegistry,
   config: ImQQBotConfig,
   logger: Logger,
+  /** 连接状态持有者：由 fiber 创建并同时交给 bind 端点回显 */
+  connection?: ConnectionStatus,
 ): Promise<void> {
   const manager = new SessionManager(ctx, agents, config, logger);
 
   manager.accountAccess = new AccountAccessService(config, logger);
-  registerPluginRpc(ctx, ACCOUNT_RPC_ENDPOINT, createAccountRpcHandler(manager.accountAccess, () => describeCommands({manager, config, logger})));
+  // 配置端点：配置读写 + 配置页候选数据（命令清单、模型/预设）
+  registerPluginRpc(ctx, CONFIG_RPC_ENDPOINT, createConfigRpcHandler(logger, {
+    currentConfig: () => config as unknown as Record<string, unknown>,
+    boundAppId: () => config.appId || null,
+    commands: () => describeCommands({ manager, config, logger }),
+    modelOptions: createModelOptionsProvider(ctx, logger),
+  }));
+  // 访问控制端点：配对码与名单
+  registerPluginRpc(ctx, ACCOUNT_RPC_ENDPOINT, createAccountRpcHandler(manager.accountAccess));
   // ── 回合归属：入站登记 + 回合跟踪，出站/提问/审批/发文件共享同一投递目标解析 ──
   const qqInputs = new QqInputRegistry({ ttlMs: inputOriginTtlMs(config.processingTimeoutMs) });
   const turnTracker = createTurnTracker(manager, config, logger, qqInputs);
@@ -74,6 +72,11 @@ export async function bootstrapGateway(
     logger,
   } as ConstructorParameters<typeof QQBot>[0]);
   logger.info(`QQBot SDK initialized (UA: ${userAgent})`);
+
+  // 状态迁移轨迹：排障时从日志即可还原断线/恢复时间线（设置页展示的连接详情见 connection-status.ts）
+  bot.on('connection', (state, previous) => {
+    logger.info(`gateway connection: ${previous} → ${state}`);
+  });
 
   // ── 中间件链 ──
   setupMiddlewares(bot, config, manager, logger);
@@ -154,7 +157,7 @@ export async function bootstrapGateway(
   manager.approvalChannel = approvalChannel;
   approvalChannel.install(ctx as unknown as ApprovalChannelContext);
 
-  // ── 按钮点击回调（interaction）：统一分发到问答/审批通道 ──
+  // ── 互动事件（按钮点击 / 快捷菜单）：先回应，再处理（流程与顺序见 interaction-router）──
   bot.on('interaction', async (_iCtx: unknown, event: InteractionEvent) => {
     // scope/targetId 推导对齐消息事件（inbound.ts）：按 scene 判定类型，群用 group_openid，私聊用 user_openid
     const scope: ChatScope = event.scene === 'group' ? 'group' : 'c2c';
@@ -162,8 +165,14 @@ export async function bootstrapGateway(
     // 记录互动事件 id，作为后续被动回复候选（event_id）
     cacheEventId(scope, targetId, event.id);
 
-    const matched = dispatchInteraction(event, manager);
-    await bot.acknowledgeInteraction(event.id, matched ? 0 : 3).catch(() => {});
+    await handleInteractionEvent(event, {
+      ack: (interactionId, code) => bot.acknowledgeInteraction(interactionId, code),
+      logger,
+      target: {
+        questionChannel: manager.questionChannel,
+        approvalChannel: manager.approvalChannel,
+      },
+    });
   });
 
   bot.on('error', (err: unknown) => {
@@ -171,20 +180,15 @@ export async function bootstrapGateway(
   });
 
   // 掉线可观测：willReconnect=false 表示不会再重连（随后 bot.start() 的 Promise 会失败）。
-  // disconnected 事件为 SDK 1.0.5+ 新增：旧版 handlers 表缺该键，bot.on 会抛
-  // TypeError（profiles 增量安装可能残留旧版 SDK）——降级为跳过监听而非崩溃
-  try {
-    bot.on('disconnected', (event: GatewayDisconnect) => {
-      const detail = `code=${event.code}${event.reason ? ` reason=${event.reason}` : ''}`;
-      if (event.willReconnect) {
-        logger.warn(`Bot disconnected (${detail}), reconnecting...`);
-      } else {
-        logger.error(`Bot disconnected permanently (${detail}), giving up`);
-      }
-    });
-  } catch (err) {
-    logger.warn(`qqbot-nodejs SDK 不支持 disconnected 事件（请升级 @tencent-connect/qqbot-nodejs 至 1.0.5+）: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  // 连接状态本身由 SDK 的 connectionState 维护，这里只负责日志。
+  bot.on('disconnected', (event: GatewayDisconnect) => {
+    const detail = `code=${event.code}${event.reason ? ` reason=${event.reason}` : ''}`;
+    if (event.willReconnect) {
+      logger.warn(`Bot disconnected (${detail}), reconnecting...`);
+    } else {
+      logger.error(`Bot disconnected permanently (${detail}), giving up`);
+    }
+  });
 
   bot.on('ready', () => {
     console.log(`[im-qqbot] Bot ready! appId=${config.appId}`);
@@ -206,8 +210,12 @@ export async function bootstrapGateway(
   (ctx as unknown as { effect(fn: () => (() => Promise<void>) | void, name?: string): void })
     .effect(() => {
       logger.info(`Starting bot (appId=${config.appId})`);
+      // 紧挨着 start()：两者之间没有 await，轮询不会读到「已 attach 但尚未启动」的 idle（否则会闪一下离线）
+      connection?.attach(bot);
       bot.start().catch((err: unknown) => {
         logger.error(`Bot start failed: ${err instanceof Error ? err.message : String(err)}`);
+        // 启动失败时 SDK 直接置为 disconnected 并抛错，不发 disconnected 事件：原因在这里补进设置页
+        connection?.recordStartFailure(err);
       });
 
       return async () => {

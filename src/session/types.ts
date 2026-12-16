@@ -39,7 +39,39 @@ export interface DshAgent {
   whenIdle(): Promise<void>;
   /** 运行一个非 turn 维护任务（compact 等需要 idle 时串行执行的操作） */
   runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  /**
+   * 模型选择（宿主提供）。`select` 把选择写进会话记录；宿主读取模型时会话记录
+   * 优先于创建/恢复时传入的 agentOptions。宿主 0.2.x 与 0.3.0 上该成员都存在，
+   * 此处标为可选只是对更老宿主的防御。
+   */
+  readonly model?: {
+    select(selection: ModelSelectionLike): void;
+    /** 会话当前记录的模型选择；没有记录时回退为创建/恢复时传入的默认值 */
+    current?(): ModelSelectionLike | undefined;
+  };
 }
+
+/** 模型选择的最小形态（与 `ModelRoute` 同构，单独声明避免类型层循环引用） */
+export interface ModelSelectionLike {
+  readonly provider: string;
+  readonly model: string;
+  readonly reasoningEffort?: string;
+}
+
+/**
+ * `/model` 切换的结果：偏好总已保存，区别在于新模型是否已对当前会话生效。
+ * - in-place：已在当前会话上原地切换，对下一次模型请求生效
+ * - fork：降级重建了会话，新会话已记录新模型（进行中的那一轮被中止）
+ * - unrecorded：会话已重建或仍在，但新模型未能写进会话记录，接下来可能仍用旧模型
+ * - reset：当前会话已释放，下一条消息重建并使用新模型
+ * - deferred：当前没有活跃会话，下一条消息建立会话时使用新模型
+ */
+export type ModelSwitchOutcome =
+  | { kind: 'in-place' }
+  | { kind: 'fork' }
+  | { kind: 'unrecorded' }
+  | { kind: 'reset' }
+  | { kind: 'deferred' };
 
 /** compactNow 返回结果的精简视图（只取展示所需字段） */
 export interface CompactionResultLike {

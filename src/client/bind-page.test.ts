@@ -2,12 +2,23 @@
  * 手动凭据提交（RPC 通道）测试 —— submitManualCredentials 经 rpc.ts 调用
  * bind.manual：结果解包、服务端失败与网络失败的错误回传。
  */
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { submitManualCredentials } from './bind-page.ts';
-import { BIND_METHODS, BIND_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
+import { fetchPrivateChatMode, submitManualCredentials } from './bind-page.ts';
+import { BIND_METHODS, BIND_RPC_ENDPOINT, CONFIG_METHODS, CONFIG_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
 import { RpcError, type RpcResultLike } from './rpc.ts';
 
 const rpcState = vi.hoisted(() => ({ result: { ok: true, value: {} as unknown } as RpcResultLike }));
+
+/** React 19 起 `ReactElement.props` 为 unknown；这里只读断言用到的几个字段 */
+interface ElementPropsForAssert {
+  children?: unknown;
+  href?: string;
+  target?: string;
+  rel?: string;
+}
+const propsOf = (element: ReactElement): ElementPropsForAssert => element.props as ElementPropsForAssert;
+
 vi.mock('./rpc.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./rpc.ts')>();
   return {
@@ -51,5 +62,50 @@ describe('manual credential submission (rpc)', () => {
 
     await expect(submitManualCredentials('test-app', 'test-secret'))
       .resolves.toEqual({ ok: false, error: '网络不可用' });
+  });
+});
+
+describe('private chat mode lookup (rpc)', () => {
+  it('reads the private chat mode from the config echo', async () => {
+    rpcState.result = { ok: true, value: { config: { access: { c2cMode: 'allowlist', c2cAllow: ['owner'] } } } };
+
+    await expect(fetchPrivateChatMode()).resolves.toBe('allowlist');
+    const { rpcCall } = await import('./rpc.ts');
+    expect(rpcCall).toHaveBeenCalledWith(CONFIG_RPC_ENDPOINT, CONFIG_METHODS.configGet, {});
+  });
+
+  it('treats a failed or malformed read as unknown so the form still prompts', async () => {
+    rpcState.result = { ok: false, error: { code: 'config/unreadable', message: '无法读取访问设置' } };
+    await expect(fetchPrivateChatMode()).resolves.toBe('unknown');
+
+    rpcState.result = { ok: true, value: { config: { access: { c2cMode: 'everyone' } } } };
+    await expect(fetchPrivateChatMode()).resolves.toBe('unknown');
+
+    rpcState.result = { ok: true, value: {} };
+    await expect(fetchPrivateChatMode()).resolves.toBe('unknown');
+  });
+});
+
+describe('account card meta row', () => {
+  it('puts the FAQ entry next to the version and targets the official FAQ in a new tab', async () => {
+    const { PLUGIN_VERSION } = await import('./plugin-version.ts');
+    const { FAQ_URL, accountMetaRow } = await import('./bind-page.ts');
+    const row = accountMetaRow() as ReactElement;
+    const [version, faq] = propsOf(row).children as [ReactElement | null, ReactElement];
+
+    expect(row.type).toBe('p');
+    // 版本未注入时不渲染版本节点，但入口始终在
+    if (PLUGIN_VERSION === 'unknown') {
+      expect(version).toBeNull();
+    } else {
+      expect(version?.type).toBe('span');
+      expect(version === null ? undefined : propsOf(version).children).toBe(`v${PLUGIN_VERSION}`);
+    }
+    expect(faq.type).toBe('a');
+    const faqProps = propsOf(faq);
+    expect(faqProps.href).toBe(FAQ_URL);
+    expect(faqProps.target).toBe('_blank');
+    expect(faqProps.rel).toBe('noreferrer noopener');
+    expect(faqProps.children).toBe('常见问题');
   });
 });

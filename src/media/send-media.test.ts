@@ -84,6 +84,19 @@ describe('isWithinRoot / isPathAllowed（#94-4：符号链接绕过防护）', (
     expect(isPathAllowed(join(cwd, 'f.txt'), config(true, [extra]), join(cwd, 'f.txt'))).toBe(false);
     expect(isPathAllowed(secret, config(true, [outside]), cwd)).toBe(true);
   });
+
+  it('isPathAllowed 展开 extraRoots 的 ~ 前缀（字面 ~ 做不了 realpath，白名单会静默失效）', () => {
+    // 只读用例：以真实家目录为根，不往家目录写任何文件
+    const home = homedir();
+    const cwd = tempDir();
+    expect(isPathAllowed(home, config(true, ['~']), cwd)).toBe(true);
+    // 根展开后仍按既有规则校验：文件不存在但词法在根内 → 放行
+    expect(isPathAllowed(join(home, 'does-not-exist', 'x.txt'), config(true, ['~']), cwd)).toBe(true);
+    expect(isPathAllowed(cwd, config(true, ['~']), join(cwd, 'f.txt'))).toBe(false);
+    // 其余写法保持字面：解析不到的根仍然无效（fail-closed）
+    expect(isPathAllowed(home, config(true, ['~alice']), cwd)).toBe(false);
+    expect(isPathAllowed(home, config(true, ['~/does-not-exist']), cwd)).toBe(false);
+  });
 });
 
 describe('resolveAgentCwd（agent 工作目录单一事实源）', () => {

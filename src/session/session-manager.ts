@@ -25,7 +25,7 @@ import { resolveAgentCwd } from '../shared/dirs.ts';
 import type { ChatScope, Logger, ReplyTarget } from '../types.ts';
 import type { ImQQBotConfig } from '../config.ts';
 import { ModelResolver } from '../model/model-resolver.ts';
-import type { ModelRoute, ModelEntry } from '../model/types.ts';
+import type { ModelRoute, ModelEntry, ReasoningEffortInfo } from '../model/types.ts';
 import { IdleEvictor } from './idle-evictor.ts';
 import type { QuestionChannel } from '../features/question-channel.ts';
 import type { ApprovalChannel } from '../features/approval-channel.ts';
@@ -48,9 +48,29 @@ import type {
   TokenUsageStats,
   CompactionServiceLike,
   CompactOutcome,
+  ModelSelectionLike,
+  ModelSwitchOutcome,
   UnarchiveOutcome,
 } from './types.ts';
 import { SessionArchivedError, SessionBusyError, classifySessionError, isSessionOwnedError } from './errors.ts';
+
+/** 模型路由的日志展示：带推理强度时一并标出 */
+function routeLabel(route: ModelRoute): string {
+  return `${route.provider}/${route.model}${route.reasoningEffort === undefined ? '' : ` (${route.reasoningEffort})`}`;
+}
+
+/**
+ * 偏好未指定推理强度、且会话记录里是同一个模型时，沿用记录里的推理强度。
+ * 与宿主恢复会话时的做法一致：用户在桌面端为该会话单独设置的强度不会在恢复时被重置。
+ */
+function withInheritedEffort(override: ModelRoute, current: ModelSelectionLike | undefined): ModelSelectionLike {
+  if (override.reasoningEffort !== undefined || current === undefined
+    || current.provider !== override.provider || current.model !== override.model
+    || current.reasoningEffort === undefined) {
+    return override;
+  }
+  return { ...override, reasoningEffort: current.reasoningEffort };
+}
 
 /**
  * resume 撞上活跃写句柄时的重试间隔（ms）。
@@ -291,9 +311,18 @@ export class SessionManager {
   }
 
   /**
-   * 切换模型（fork + 重建会话，保留历史）
+   * 切换模型：与宿主桌面端一致，在当前会话上原地切换。
+   *
+   * 原地切换不改变会话 id、不 fork 历史：QQ 对话与桌面端侧边栏里始终是同一个会话，
+   * 桌面端的模型显示会随会话记录同步更新，也不会每次切换都在侧边栏多出一个旧会话。
+   * 切换对下一次模型请求生效。
+   *
+   * 宿主没有 `model.select`（老版本）或写入会话记录失败时，降级为 fork + 重建会话。
+   * 没有活跃会话时只保存偏好，下次建立会话时写入（见 recordModelOverride）。
+   *
+   * 偏好总是先保存；返回值告诉调用方新模型是否已经对当前会话生效，以便如实回复。
    */
-  async setModelOverride(scope: ChatScope, peerId: string, route: ModelRoute): Promise<void> {
+  async setModelOverride(scope: ChatScope, peerId: string, route: ModelRoute): Promise<ModelSwitchOutcome> {
     const key = this.sessionKey(scope, peerId);
     return this.withSessionLock(key, async () => {
       this.modelResolver.setOverride(key, route);
@@ -301,11 +330,22 @@ export class SessionManager {
       const record = this.sessions.get(key);
       if (!record) {
         this.logger.info(`model pref saved (no active session): key=${key} → ${route.provider}/${route.model}`);
-        return;
+        return { kind: 'deferred' };
       }
 
-      await this.rebuildSession(record, { route });
-      this.logger.info(`model switched via fork: key=${key} → ${route.provider}/${route.model}`);
+      if (record.agent.model !== undefined) {
+        try {
+          record.agent.model.select(route);
+          this.logger.info(`model switched in place: key=${key} → ${routeLabel(route)}`);
+          return { kind: 'in-place' };
+        } catch (err) {
+          this.logger.warn(`in-place model switch failed, falling back to fork: key=${key}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
+      const outcome = await this.rebuildSession(record, { route });
+      this.logger.info(`model switch fell back to fork: key=${key} → ${routeLabel(route)} (${outcome})`);
+      return { kind: outcome };
     });
   }
 
@@ -352,15 +392,18 @@ export class SessionManager {
   }
 
   /**
-   * fork + 重建会话（保留历史，换 model）
+   * fork + 重建会话（保留历史，换 model）—— 原地切换不可用时的降级路径
    *
    * options.route 缺省时沿用当前生效值。preset 沿用当前生效 preset（getEffectivePresetByKey）。
-   * fork 不可用或失败时降级为 dispose（下次消息重建）。
+   * fork 不可用时降级为 dispose（下次消息重建）；进行中的那一轮会被中止。
+   *
+   * @returns 'fork' 新会话已记录新模型；'unrecorded' 新会话已建立但未能记录新模型；
+   *   'reset' 当前会话已释放，下一条消息重建。建立新会话失败时向上抛出。
    */
   private async rebuildSession(
     record: SessionRecord,
     options: { route?: ModelRoute },
-  ): Promise<void> {
+  ): Promise<'fork' | 'unrecorded' | 'reset'> {
     const key = record.sessionKey;
 
     // 对齐宿主官方 fork（commands.fork）：buildForkSeed 产物原样作 seed，
@@ -373,7 +416,7 @@ export class SessionManager {
       this.releasePrompt(record.agent);
       record.agent.cancel({ kind: 'user' });
       await this.releaseHandle(key, record.handle);
-      return;
+      return 'reset';
     }
 
     const seed = await this.host.buildForkSeed(events, boundary);
@@ -383,7 +426,7 @@ export class SessionManager {
       this.releasePrompt(record.agent);
       record.agent.cancel({ kind: 'user' });
       await this.releaseHandle(key, record.handle);
-      return;
+      return 'reset';
     }
 
     const childId = SessionId(mintSessionId());
@@ -410,14 +453,21 @@ export class SessionManager {
     const oldAgent = record.agent;
     record.sessionId = childId;
     this.attachPrompt(created.agent, record.scope);
+    // fork 出的子会话会继承父会话的模型记录，旧模型优先于创建时传入的 agentOptions，必须显式写入
+    const recorded = this.recordModelOverride(created.agent, key);
     record.agent = created.agent;
     record.handle = created;
     record.agentPreset = composed.agentPreset;
     record.lastActivity = Date.now();
 
+    // 子会话由插件新建，宿主不会替它挂工作区（同 openSession）；不挂会落到侧边栏「未分组」。
+    // fail-soft、异步执行，不阻塞模型切换。
+    void this.host.attachSessionToWorkspace(childId, this.workspaceDir(key));
+
     this.releasePrompt(oldAgent);
     void oldHandle.dispose().catch(() => {});
     this.logger.info(`session rebuilt via fork: key=${key} preset=${composed.agentPreset ?? 'none'} sessionId=${childId}`);
+    return recorded ? 'fork' : 'unrecorded';
   }
 
   clearModelOverride(scope: ChatScope, peerId: string): void {
@@ -426,8 +476,48 @@ export class SessionManager {
     this.modelResolver.clearSessionId(key);
   }
 
+  /**
+   * 把 per-peer 模型偏好写进会话记录（#150）。
+   *
+   * 宿主读取模型时，会话里已记录的选择优先于创建/恢复时传入的 agentOptions。
+   * 会话只要跑过一轮就有了记录，之后只靠 agentOptions 传入的 `/model` 偏好会被
+   * 忽略：切换模型后已有会话仍用旧模型，旧模型下线后每一轮都失败。宿主自身的
+   * 配置层在恢复会话时也会补这一步。
+   *
+   * 有 `/model` 偏好时以偏好为准：每次建立、恢复或重建会话都会把它写回会话记录，
+   * 包括用户在宿主界面里为同一会话另行选择的模型也会被覆盖。没有偏好时不写入，
+   * 配置里的默认模型只作为初值，不会覆盖用户在宿主界面里的选择。
+   *
+   * 偏好未指定推理强度、而会话记录里是同一个模型时，沿用记录里的推理强度（例如用户在桌面端
+   * 为该会话单独设置的），与宿主恢复会话时的做法一致，避免每次恢复都把它重置为默认值。
+   *
+   * 不根据 `current()` 预判是否需要写：新建会话时偏好已作为 agentOptions 传入，
+   * `current()` 返回的只是这个回退值而非会话记录，据此跳过会让新会话从不落盘。
+   * 宿主的 `select` 对「会话里已记录且完全相同」的选择本身就不重复写。
+   *
+   * @returns 是否已写入会话记录
+   */
+  private recordModelOverride(agent: DshAgent, key: string): boolean {
+    const override = this.modelResolver.getOverride(key);
+    if (override === undefined || agent.model === undefined) return false;
+    try {
+      agent.model.select(withInheritedEffort(override, agent.model.current?.()));
+      this.logger.info(`model override recorded in session: key=${key} → ${routeLabel(override)}`);
+      return true;
+    } catch (err) {
+      // 写不进会话记录时，这一轮仍可能用旧模型；记下来便于排查
+      this.logger.warn(`failed to record model override: key=${key}: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  }
+
   async listAvailableModels(): Promise<ModelEntry[]> {
     return this.modelResolver.listModels();
+  }
+
+  /** 列出某个模型可选的推理强度；无法得知（宿主未提供或查询失败）时返回 undefined */
+  listReasoningEfforts(route: ModelRoute): Promise<ReasoningEffortInfo | undefined> {
+    return this.modelResolver.listReasoningEfforts(route);
   }
 
   listProviders(): string[] {
@@ -718,6 +808,7 @@ export class SessionManager {
     };
 
     this.attachPrompt(agent, scope);
+    this.recordModelOverride(agent, key);
     this.sessions.set(key, record);
 
     // 挂载到对应工作区后再返回：紧随其后的 /sessions 必须能看到当前会话。

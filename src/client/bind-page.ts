@@ -11,11 +11,13 @@
  * 主面板）。运行时仅依赖 react（dsh 客户端平台种子表提供）；宿主通信走
  * 同源 fetch，Desktop 下由壳的 IPC 桥自动附加 Host 认证转发。
  */
-import { createElement, useCallback, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
-import type { BindStateWire } from '../shared/bind-protocol.ts';
-import { BIND_METHODS, BIND_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
+import { createElement, Fragment, useCallback, useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import type { BindStateWire, BotConnectionInfo } from '../shared/bind-protocol.ts';
+import { connectionDisplay } from './connection-view.ts';
+import { BIND_METHODS, BIND_RPC_ENDPOINT, CONFIG_METHODS, CONFIG_RPC_ENDPOINT } from '../shared/rpc-protocol.ts';
 import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives';
 import { rpcCall } from './rpc.ts';
+import { PLUGIN_VERSION } from './plugin-version.ts';
 import { getBindSnapshot, recheckBindState, subscribeBindStore, type BindSnapshot } from './store.ts';
 import { useBindPanelStyles } from './styles.ts';
 
@@ -40,6 +42,23 @@ export async function submitManualCredentials(appId: string, appSecret: string):
   }
 }
 
+/** 保存后生效的私聊访问模式；读取失败或形态不符时为 unknown */
+export type PrivateChatMode = 'open' | 'allowlist' | 'disabled' | 'unknown';
+
+/**
+ * 读取当前私聊访问模式（经配置端点回显，未绑定与已绑定 fiber 均提供该端点）。
+ * 手动填写不改动访问配置，所以当前模式就是保存后生效的模式。
+ */
+export async function fetchPrivateChatMode(): Promise<PrivateChatMode> {
+  try {
+    const body = await rpcCall<{ config?: { access?: { c2cMode?: unknown } } }>(CONFIG_RPC_ENDPOINT, CONFIG_METHODS.configGet, {});
+    const mode = body.config?.access?.c2cMode;
+    return mode === 'open' || mode === 'allowlist' || mode === 'disabled' ? mode : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 /**
  * 手动凭据表单（填写 / 更换共用）。
  *
@@ -52,10 +71,9 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
   const [appSecret, setAppSecret] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ManualResult | null>(null);
+  const [confirmOpenPrivateChat, setConfirmOpenPrivateChat] = useState(false);
 
-  const submit = useCallback((event: FormEvent): void => {
-    event.preventDefault();
-    if (busy) return;
+  const save = useCallback((): void => {
     const trimmedId = appId.trim();
     const trimmedSecret = appSecret.trim();
     if (trimmedId.length === 0 || trimmedSecret.length === 0) {
@@ -72,7 +90,28 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
       }
       setBusy(false);
     });
-  }, [appId, appSecret, busy, recheck]);
+  }, [appId, appSecret, recheck]);
+
+  const submit = useCallback((event: FormEvent): void => {
+    event.preventDefault();
+    if (busy || confirmOpenPrivateChat) return;
+    if (appId.trim().length === 0 || appSecret.trim().length === 0) {
+      setResult({ ok: false, error: '请填写 AppID 和 AppSecret。' });
+      return;
+    }
+    setBusy(true);
+    setResult(null);
+    // 手动填写不会像扫码那样把操作者写进私聊白名单：私聊为开放模式时先二次提醒。
+    // 读取失败按开放处理（访问模式的默认值就是开放），宁可多提醒一次。
+    void fetchPrivateChatMode().then((mode) => {
+      if (mode === 'open' || mode === 'unknown') {
+        setConfirmOpenPrivateChat(true);
+        setBusy(false);
+        return;
+      }
+      save();
+    });
+  }, [appId, appSecret, busy, confirmOpenPrivateChat, save]);
 
   const saveButton = createElement(Button, {
     key: 'save', variant: 'primary', size: 'sm', type: 'submit', form: formId,
@@ -120,8 +159,19 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
     onCancel ? null : saveButton,
   );
 
-  if (!onCancel) return content;
-  return createElement(Modal, {
+  const openPrivateChatModal = confirmOpenPrivateChat
+    ? createElement(Modal, {
+      open: true, title: '私聊将对所有人开放', closeLabel: '关闭',
+      description: '保存后，任何 QQ 用户都可以直接私聊这台机器人并使用 Agent。如果只想让自己或指定的人使用，建议改用扫码绑定（会自动将扫码者加入私聊白名单），或在保存后前往设置页，将「私聊」切换为「白名单」。',
+      onClose: () => { if (!busy) setConfirmOpenPrivateChat(false); },
+      footer: createElement('div', { className: 'imqb-row' },
+        createElement(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: () => { setConfirmOpenPrivateChat(false); } }, '取消'),
+        createElement(Button, { variant: 'primary', size: 'sm', disabled: busy, onClick: () => { setConfirmOpenPrivateChat(false); save(); } }, '继续保存')),
+    })
+    : null;
+
+  if (!onCancel) return createElement(Fragment, null, content, openPrivateChatModal);
+  return createElement(Fragment, null, createElement(Modal, {
     open: true, title: '更换凭据', closeLabel: '关闭更换凭据',
     className: 'imqb-credentialsModal',
     description: '填写 QQ 机器人凭据，保存后将重新连接。已有 AppSecret 不会回显。',
@@ -133,7 +183,30 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
         createElement(Button, { key: 'cancel', type: 'button', variant: 'outline', size: 'sm', disabled: busy, onClick: onCancel }, '取消'),
         saveButton,
       ],
-  });
+  }), openPrivateChatModal);
+}
+
+/** QQ 机器人官方 FAQ（账号卡片「常见问题」入口的跳转目标） */
+export const FAQ_URL = 'https://bot.q.qq.com/wiki/bot_FAQ/';
+
+/**
+ * 账号卡片首行元信息（靠右）：插件版本 + 常见问题入口。
+ * 版本未注入（'unknown'）时只保留入口，保证 FAQ 在任何构建下都可达。
+ * 返回纯元素（不订阅状态、不用宿主组件），便于脱离宿主断言结构。
+ */
+export function accountMetaRow(): ReactNode {
+  return createElement('p', { className: 'imqb-version-row' },
+    PLUGIN_VERSION === 'unknown'
+      ? null
+      : createElement('span', {
+        title: `插件版本 ${PLUGIN_VERSION}`,
+        'aria-label': `插件版本 ${PLUGIN_VERSION}`,
+      }, `v${PLUGIN_VERSION}`),
+    createElement('a', {
+      href: FAQ_URL, target: '_blank', rel: 'noreferrer noopener',
+      className: 'imqb-link', title: '在新窗口打开常见问题',
+    }, '常见问题'),
+  );
 }
 
 /** QQ 机器人 logo 路径（assets/icons/qqbot_logo.svg，内嵌以保持 bundle 自包含） */
@@ -149,8 +222,16 @@ function QqBotIcon({ size = 28 }: { size?: number }): ReactNode {
     createElement('path', { d: QQ_BOT_LOGO_PATH, fill: 'currentColor' }),
   );
 }
-/** 已绑定视图：回显 appId + 更换凭据 / 解绑入口 */
-function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): ReactNode {
+
+/** 已绑定视图：回显 appId 与网关连接状态 + 更换凭据 / 解绑入口 */
+function BoundView({ appId, connection, offline, recheck }: {
+  appId: string;
+  connection?: BotConnectionInfo;
+  /** 本机断网：状态点立即显示异常 */
+  offline: boolean;
+  recheck: () => void;
+}): ReactNode {
+  const conn = connectionDisplay(connection, offline);
   const [editing, setEditing] = useState(false);
   const [confirmUnbind, setConfirmUnbind] = useState(false);
   const [unbindResult, setUnbindResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -165,7 +246,7 @@ function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): 
       .then((body) => {
         if (body.ok === true) {
           setUnbindResult({ ok: true, message: body.message ?? '已解绑，插件将重载并重新进入绑定流程' });
-          // bound 态轮询已降频到 30s：立即重置节拍，让 waiting（二维码）
+          // bound 态在线时轮询已降频：立即重置节拍，让 waiting（二维码）
           // 尽快出现而不是等下一个 30s 周期
           recheck();
           return;
@@ -194,16 +275,36 @@ function BoundView({ appId, recheck }: { appId: string; recheck: () => void }): 
 
   return createElement('div', { className: 'imqb-status' },
     createElement('div', { className: 'imqb-account' },
+      // 版本 + 常见问题入口独占卡片第一行、靠右（不与标题同排）
+      accountMetaRow(),
       createElement('div', { className: 'imqb-status-row' },
         createElement(QqBotIcon, { size: 28 }),
         createElement('div', { className: 'imqb-status-meta' },
-          createElement('p', { className: 'imqb-status-title' }, '凭据已保存'),
+          createElement('div', { className: 'imqb-status-heading' },
+            createElement('p', { className: 'imqb-status-title' }, '已绑定'),
+            conn === undefined
+              ? null
+              // 状态词单独放在 live region 里：只在状态变化时被读屏播报；
+              // 延迟随心跳变化，放在 live region 之外
+              : createElement('span', { className: `imqb-conn imqb-conn--${conn.tone}`, title: conn.label },
+                createElement('span', { className: 'imqb-conn-dot', 'aria-hidden': 'true' }),
+                createElement('span', { className: 'imqb-conn-word', role: 'status' }, conn.word),
+                conn.tone === 'connected' && conn.detail !== '' ? createElement('span', { className: 'imqb-conn-detail' }, conn.detail) : null,
+              ),
+          ),
           createElement('p', { className: 'imqb-status-sub imqb-mono' }, `AppID ${appId}`),
+          // 异常时的补充信息（第几次重连、原因）单独成行，不挤占标题行
+          conn !== undefined && conn.tone !== 'connected' && conn.detail !== ''
+            ? createElement('p', { className: `imqb-status-sub imqb-conn-reason imqb-conn-reason--${conn.tone}`, title: conn.label }, conn.detail)
+            : null,
         ),
       ),
       createElement('div', { className: 'imqb-status-actions' },
         createElement(Button, { type: 'button', variant: 'outline', size: 'sm', disabled: busy, onClick: () => { setEditing(true); } }, '更换凭据'),
-        createElement(Button, { type: 'button', variant: 'outline', size: 'sm', className: 'imqb-danger', disabled: busy, onClick: () => setConfirmUnbind(true) }, busy ? '正在解绑…' : '解绑'),
+        // 凭据失效：平台已明确拒绝，直接升级为「解绑并重新扫码」，不再二次确认
+        conn?.rebind
+          ? createElement(Button, { type: 'button', variant: 'primary', size: 'sm', disabled: busy, onClick: unbind }, busy ? '正在解绑…' : '解绑并重新扫码')
+          : createElement(Button, { type: 'button', variant: 'outline', size: 'sm', className: 'imqb-danger', disabled: busy, onClick: () => setConfirmUnbind(true) }, busy ? '正在解绑…' : '解绑'),
       ),
     ),
     unbindResult !== null && !unbindResult.ok
@@ -274,7 +375,7 @@ function FailedView({ reason, recheck }: { reason: string; recheck: () => void }
 /** 依据宿主相位渲染面板主体（状态来自共享 store，全插件单一轮询器） */
 export function BindPanelBody(): ReactNode {
   useBindPanelStyles();
-  const { state, gone, error } = useBindState();
+  const { state, gone, error, offline } = useBindState();
   const recheck = recheckBindState;
   // 扫码成功的连接过渡场景需要保留最后一帧二维码：waiting 相位持续记录，
   // bound 后清空（避免下次解绑重绑时旧码闪现）
@@ -332,7 +433,13 @@ export function BindPanelBody(): ReactNode {
   }
 
   if (state.phase === 'bound') {
-    return createElement(BoundView, { key: state.appId, appId: state.appId, recheck });
+    return createElement(BoundView, {
+      key: state.appId,
+      appId: state.appId,
+      connection: state.connection,
+      offline,
+      recheck,
+    });
   }
 
   return createElement(UnboundView, { state, recheck });

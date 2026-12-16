@@ -74,6 +74,37 @@ const BIND_PANEL_CSS = `
 }
 .imqb-status-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .imqb-status-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; }
+.imqb-status-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 网关连接状态：小圆点 + 状态词（在线时带延迟）；异常时下一行给次数/原因 */
+.imqb-conn {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+  font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.imqb-conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-alias-label-tertiary); }
+.imqb-conn--connected .imqb-conn-dot { background: var(--dsw-alias-state-success-primary); }
+.imqb-conn--connecting .imqb-conn-dot { background: var(--dsw-alias-state-warn-primary); }
+.imqb-conn--disconnected .imqb-conn-dot { background: var(--dsw-alias-state-error-primary); }
+.imqb-conn--connecting .imqb-conn-word { color: var(--dsw-alias-state-warn-primary); }
+.imqb-conn--disconnected .imqb-conn-word { color: var(--dsw-alias-state-error-primary); }
+.imqb-conn-detail { color: var(--dsw-alias-label-tertiary); }
+.imqb-conn-reason { color: var(--dsw-alias-state-warn-primary); overflow-wrap: anywhere; }
+.imqb-conn-reason--disconnected { color: var(--dsw-alias-state-error-primary); }
+/* 连接中 / 重连中让圆点呼吸，提示后台还在努力；离线与在线保持静止。遵循系统的减少动态设置 */
+@media (prefers-reduced-motion: no-preference) {
+  .imqb-conn--connecting .imqb-conn-dot { animation: imqb-conn-pulse 1.2s ease-in-out infinite; }
+}
+@keyframes imqb-conn-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .3; transform: scale(.75); }
+}
+/* 版本 + 常见问题入口：卡片第一行靠右的独立元信息行（不与标题/操作区同排） */
+.imqb-version-row {
+  flex: 1 1 100%; margin: 0; padding-top: 8px;
+  display: flex; align-items: baseline; justify-content: flex-end; gap: 12px;
+  font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 .imqb-status-sub { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
 .imqb-status-actions { display: flex; align-items: center; gap: 8px; padding: 4px 0 12px; }
 .imqb-account {
@@ -152,8 +183,90 @@ const CONFIG_PANEL_CSS = `
 .imqb-cfg-note { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
 .imqb-cfg-note--error { color: var(--dsw-alias-state-error-primary); }
 .imqb-cfg-note--ok { color: var(--dsw-alias-label-secondary); }
-/* cwd 只读行 */
-.imqb-cfg-readonly { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--dsw-alias-label-secondary); word-break: break-all; margin: 0; }
+/* cwd 输入框：路径用等宽字体 */
+.imqb-cfg-input { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+/* 闲置回收：时长下拉 + 标签旁的「?」说明按钮（文字在悬浮提示里） */
+.imqb-cfg-inline { display: flex; align-items: center; gap: 8px; }
+.imqb-cfg-inlineLabel { flex: none; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+/* 原生外观下浏览器会忽略作者写的边框与背景（只有聚焦时才有框），故去掉原生外观；箭头用宿主图标叠在右侧 */
+.imqb-cfg-selectWrap { position: relative; display: inline-flex; }
+.imqb-cfg-select {
+  box-sizing: border-box; min-width: 120px; height: 32px; padding: 0 28px 0 12px; appearance: none; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
+  background-color: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px;
+}
+.imqb-cfg-selectChevron {
+  position: absolute; top: 50%; right: 10px; transform: translateY(-50%); pointer-events: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+.imqb-cfg-select:hover:not(:disabled) { border-color: var(--dsw-alias-border-l3); }
+.imqb-cfg-select:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.imqb-cfg-select:disabled { opacity: 0.6; }
+/* 说明按钮：尺寸、圆角、悬停与聚焦样式对齐宿主设置表单的 helpButton；图标为宿主 IconInfoOutlineRegular。
+   悬停底色用 bg-layer-2：宿主 helpButton 引用的 bg-layer-4 在宿主里并未定义 */
+.imqb-cfg-labelGroup { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.imqb-cfg-labelGroup .imqb-cfg-label { flex: none; }
+.imqb-cfg-helpButton {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; padding: 0;
+  border: 0; border-radius: var(--dsw-radius-sm); background: none; color: var(--dsw-alias-label-tertiary); cursor: pointer;
+}
+.imqb-cfg-helpButton:disabled { cursor: default; }
+.imqb-cfg-helpButton:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+@media (hover: hover) {
+  .imqb-cfg-helpButton:not(:disabled):hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); }
+}
+/* 目录清单：已添加项逐条展示，底部单行输入追加 */
+.imqb-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.imqb-listItem {
+  display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px 2px 10px;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-3);
+}
+.imqb-listItemPath { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+.imqb-listRemove { flex: none; }
+.imqb-listAdd { display: flex; align-items: center; gap: 8px; }
+.imqb-listInput { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.imqb-listError { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); }
+.imqb-cfg-form .imqb-listWarning { color: var(--dsw-alias-state-error-primary); }
+/* 组合框：输入框 + 候选面板（模型 / 预设） */
+.imqb-combo { position: relative; }
+.imqb-combo-input { width: 100%; }
+.imqb-combo-panel {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20;
+  box-sizing: border-box; max-height: 320px; overflow-y: auto; padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .16);
+}
+.imqb-combo-option {
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  border-radius: var(--dsw-radius-sm); cursor: pointer; font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+.imqb-combo-option--active { background: var(--dsw-alias-bg-layer-3); }
+.imqb-combo-group {
+  position: sticky; top: -4px; z-index: 1;
+  margin: 4px 0 2px; padding: 4px 8px;
+  font-size: 12px; line-height: 1.4; color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-layer-2);
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.imqb-combo-notice {
+  padding: 6px 8px; font-size: 12px; line-height: 1.5;
+  color: var(--dsw-alias-state-error-primary);
+}
+.imqb-combo-group:first-child { margin-top: 0; }
+.imqb-combo-option--disabled { opacity: .5; cursor: not-allowed; }
+.imqb-combo-option-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; }
+.imqb-combo-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imqb-combo-option-hint {
+  flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.imqb-combo-option-check { flex: none; color: var(--dsw-alias-label-secondary); }
+.imqb-combo-option-badge { flex: none; font-size: 11px; color: var(--dsw-alias-state-error-primary); }
+.imqb-combo-empty { padding: 8px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 `;
 
 const PAIRING_CSS = `

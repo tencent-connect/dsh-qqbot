@@ -2,7 +2,7 @@
  * 内置 qqbot_send_file 工具 — 将本地文件发送给 QQ 用户或群。
  *
  *   - 发送目标默认自动定位（exec.agent → SessionManager.findByAgent → replyTarget），
- *     无需模型手动传 openid；显式 target 参数作为覆盖。
+ *     无需模型手动传 openid；显式 target 只能是当前会话的对端。
  *   - 按扩展名分发到 SDK 的 sendImage / sendVideo / sendVoice / sendFile。
  *   - 路径白名单：默认只允许访问 media 目录 + agent cwd，可开关 + 扩展白名单。
  */
@@ -122,18 +122,30 @@ export function registerSendFileTool(
         throw new Error('qqbot_send_file: `file_path` must be a non-empty string');
       }
 
-      // 1. 解析发送目标：显式 target > 当前会话（exec.agent → SessionRecord）
+      // 1. 解析发送目标：显式 target 必须是当前会话的对端
+      const own = exec.agent !== undefined ? currentTarget(exec.agent, manager, targets) : undefined;
       let replyTarget: ReplyTarget | undefined;
       if (target !== undefined && target !== '') {
-        replyTarget = parseTarget(target);
-        if (replyTarget === undefined) {
+        const parsed = parseTarget(target);
+        if (parsed === undefined) {
           throw new Error(`qqbot_send_file: target 格式错误，需要 c2c:openid 或 group:openid，收到: ${target}`);
         }
-      } else if (exec.agent !== undefined) {
-        replyTarget = currentTarget(exec.agent, manager, targets);
+        if (own === undefined) {
+          logger.warn(`im-qqbot: qqbot_send_file 拒绝显式 target：当前会话不是 QQ 会话 → ${target}`);
+          throw new Error('qqbot_send_file: 当前会话不是 QQ 会话，不能用 target 指定发送目标');
+        }
+        if (parsed.scope !== own.scope || parsed.targetId !== own.targetId) {
+          logger.warn(`im-qqbot: qqbot_send_file 拒绝显式 target：不是当前会话的对端 → ${target} (当前会话 ${own.scope}:${own.targetId})`);
+          throw new Error(
+            `qqbot_send_file: target 必须是当前会话的对端（${own.scope}:${own.targetId}），不能发送给其他用户或群`,
+          );
+        }
+        replyTarget = parsed;
+      } else {
+        replyTarget = own;
       }
       if (replyTarget === undefined) {
-        throw new Error('qqbot_send_file: 无法确定发送目标，请显式传 target 参数');
+        throw new Error('qqbot_send_file: 无法确定发送目标：当前会话不是 QQ 会话');
       }
 
       // 2. 白名单跟随「文件所属 agent」的工作区；显式 target 只决定投递地址，
