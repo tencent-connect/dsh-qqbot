@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Reasoning effort in `/model`**: `/model` lists the reasoning efforts the current model offers, with one-tap switching; `/model provider/model effort` sets both at once. When no effort is given, the session keeps the effort it already had, or falls back to the model default.
 - **`/model` checks before switching**: an unavailable model or reasoning effort is reported instead of "switched", and the reply states whether the new model already applies to the current session.
 - **Note: once a conversation has a `/model` setting, that setting wins.** Another model picked for the same session in the desktop app is changed back to the `/model` model after the plugin restarts or the session is restored.
+- **`qqbot_send_file` only sends to the current conversation**: `target` now has to be the user or group of the current conversation. Before, a regular desktop session could use it to send files to any QQ user or group.
 
 ### Internal (developer-facing)
 
