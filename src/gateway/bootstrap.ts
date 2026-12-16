@@ -199,12 +199,17 @@ export async function bootstrapGateway(
     startMediaCleanup(ctx, config.media.ttlHours, logger);
   }
 
-  // ── 视觉工具注册（qqbot_describe_image，复用 dsh llm + attachments） ──
+  // ── 宿主工具注册：tools 服务可能晚于本插件就绪，经 ctx.inject 等它生效后再注册 ──
+  // 视觉工具（qqbot_describe_image，复用 dsh llm + attachments）
   ensureVisionInputModal(config.vision, logger);
-  registerDescribeImageTool(ctx, config.vision, logger);
+  ctx.inject(['tools', 'llm', 'attachments'], (scoped: Context) => {
+    registerDescribeImageTool(scoped, config.vision, logger);
+  });
 
-  // ── 附件发送工具注册（qqbot_send_file，发送器见上方 mediaSender） ──
-  registerSendFileTool(ctx, mediaSender, manager, config, logger, turnTracker);
+  // 附件发送工具（qqbot_send_file，发送器见上方 mediaSender）
+  ctx.inject(['tools'], (scoped: Context) => {
+    registerSendFileTool(scoped, mediaSender, manager, config, logger, turnTracker);
+  });
 
   // ── 生命周期 ──
   (ctx as unknown as { effect(fn: () => (() => Promise<void>) | void, name?: string): void })
