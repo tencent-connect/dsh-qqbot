@@ -770,6 +770,29 @@ describe('recordModelOverride（#150）', () => {
   });
 });
 
+describe('config 的默认模型思考级别', () => {
+  it('新建与恢复会话时随默认模型路由一起传入 agentOptions', async () => {
+    const config = ConfigSchema({
+      appId: APP_ID, appSecret: 'secret', provider: 'p', model: 'm', reasoningEffort: ' high ',
+      cwd: join(env.home, 'workspace'),
+    } as ImQQBotConfig);
+    const expected = { provider: 'p', model: 'm', reasoningEffort: 'high' };
+
+    const created = createRegistry(async ({ resumeSessionId }) => { throw notFound(resumeSessionId); });
+    const creator = new SessionManager(absentCtx(), created.registry as DshAgentRegistry, config, createLogger());
+    managers.push(creator);
+    await creator.getOrCreate('c2c', PEER, PEER, REPLY);
+    expect(created.registry.create).toHaveBeenCalledWith(expect.objectContaining({ agentOptions: expected }));
+
+    new PrefsStore().setSessionId(KEY, 'session-current');
+    const resumed = createRegistry(async ({ resumeSessionId }) => fakeHandle(resumeSessionId));
+    const resumer = new SessionManager(absentCtx(), resumed.registry as DshAgentRegistry, config, createLogger());
+    managers.push(resumer);
+    await resumer.getOrCreate('c2c', PEER, PEER, REPLY);
+    expect(resumed.registry.resume).toHaveBeenCalledWith(expect.objectContaining({ agentOptions: expected }));
+  });
+});
+
 describe('getOrCreate — 归档会话', () => {
   /** 带归档集合的 ctx；archived 用可变数组，模拟宿主 UI 随时归档/取消归档 */
   function archivedCtx(archived: string[]): Context {

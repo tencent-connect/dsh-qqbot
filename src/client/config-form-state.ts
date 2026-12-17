@@ -31,6 +31,8 @@ export interface ConfigWire {
   debug?: boolean;
   provider?: string;
   model?: string;
+  /** 默认思考级别（推理强度 id）；空串表示使用模型默认值 */
+  reasoningEffort?: string;
   preset?: string;
   groupPrompt?: string;
   directPrompt?: string;
@@ -43,7 +45,7 @@ export interface ConfigWire {
 }
 
 const EDITABLE_KEYS = ['access', 'requireMention', 'streaming', 'showToolResults', 'debug',
-  'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode', 'cwd',
+  'provider', 'model', 'reasoningEffort', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode', 'cwd',
   'sessionIdleTimeout', 'vision', 'sendFile'] as const;
 const ACCESS_KEYS = ['c2cMode', 'c2cAllow', 'groupMode', 'groupAllow', 'commandMode'] as const;
 
@@ -62,6 +64,7 @@ function equal(a: unknown, b: unknown): boolean {
 export function normalizeConfig(form: ConfigWire): ConfigWire {
   // 服务端保存前会去掉 cwd 首尾空白，这里同样处理，保证保存后的回读结果能与提交值对上。
   const normalized: ConfigWire = form.cwd === undefined ? { ...form } : { ...form, cwd: form.cwd.trim() };
+  if (form.reasoningEffort !== undefined) normalized.reasoningEffort = form.reasoningEffort.trim();
   // 同理：服务端对 vision.provider/model 去空白，对 extraRoots 去空白、丢空行、去重
   if (form.vision !== undefined) {
     normalized.vision = { enabled: form.vision.enabled, provider: form.vision.provider.trim(), model: form.vision.model.trim() };
@@ -183,6 +186,37 @@ export function parseModelRef(ref: string): { provider: string; model: string } 
     : { provider: '', model: trimmed };
 }
 
+/** 「思考级别」下拉的一个选项；空值为「使用模型默认」 */
+export interface ReasoningEffortChoice {
+  value: string;
+  label: string;
+}
+
+/**
+ * 组装设置页「思考级别」下拉的选项（按宿主给出的顺序，低 → 高）：
+ * - 空值 = 使用模型默认；能取到默认级别时在文案里标出
+ * - 当前配置值不在候选里（手写配置、宿主目录变化）时原样保留为一个选项，
+ *   避免打开设置页后值在下拉里找不到而被静默改掉
+ */
+export function reasoningEffortOptions(
+  efforts: readonly { id: string; name?: string }[],
+  current: string,
+  defaultEffort?: string,
+): ReasoningEffortChoice[] {
+  const nameOf = (id: string): string => efforts.find((effort) => effort.id === id)?.name ?? id;
+  const options: ReasoningEffortChoice[] = [{
+    value: '',
+    label: defaultEffort === undefined ? '模型默认' : `模型默认（${nameOf(defaultEffort)}）`,
+  }];
+  for (const effort of efforts) {
+    options.push({ value: effort.id, label: effort.name ?? effort.id });
+  }
+  if (current !== '' && !efforts.some((effort) => effort.id === current)) {
+    options.push({ value: current, label: `${current}（当前配置）` });
+  }
+  return options;
+}
+
 /** Refresh untouched fields while preserving local edits, including individual access fields. */
 export function rebaseConfig(baseline: ConfigWire, form: ConfigWire, incoming: ConfigWire): ConfigWire {
   const rebased = { ...incoming };
@@ -224,7 +258,7 @@ export function parseConfigDraft(value: unknown): ConfigDraft | undefined {
   const validConfig = (candidate: unknown): candidate is ConfigWire => {
     if (candidate === null || typeof candidate !== 'object') return false;
     const fields = candidate as Record<string, unknown>;
-    for (const key of ['appId', 'accessRevision', 'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'cwd']) {
+    for (const key of ['appId', 'accessRevision', 'provider', 'model', 'reasoningEffort', 'preset', 'groupPrompt', 'directPrompt', 'cwd']) {
       if (fields[key] !== undefined && typeof fields[key] !== 'string') return false;
     }
     for (const key of ['requireMention', 'streaming', 'showToolResults', 'debug']) {

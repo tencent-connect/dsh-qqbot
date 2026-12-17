@@ -343,6 +343,26 @@ describe('config rpc handler', () => {
     expect(onUpdateConfig).toHaveBeenCalledTimes(4);
   });
 
+  it('config.set：reasoningEffort 去首尾空白后写入，留空可清除，非字符串被拒绝', async () => {
+    const onUpdateConfig = vi.fn(() => true);
+    const { call } = createHarness({ onUpdateConfig });
+    expect(await call(CONFIG_METHODS.configSet, { reasoningEffort: ' high ' })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ reasoningEffort: 'high' });
+    expect(await call(CONFIG_METHODS.configSet, { reasoningEffort: '' })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ reasoningEffort: '' });
+    expect(await call(CONFIG_METHODS.configSet, { reasoningEffort: 3 })).toMatchObject({ ok: false, error: { code: 'config/invalid' } });
+    expect(onUpdateConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('config.get：回显 reasoningEffort 供设置页回填', async () => {
+    const { call } = createHarness({
+      currentConfig: () => ({ appId: '102120114', provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' }),
+    });
+    expect(await call(CONFIG_METHODS.configGet)).toMatchObject({
+      ok: true, value: { config: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' } },
+    });
+  });
+
   it('commands.list：返回注入的命令清单，未注入时为空数组', async () => {
     const commands = [{ name: '/bot-help', description: '帮助' }];
     const { call } = createHarness({ commands: () => commands });
@@ -416,5 +436,48 @@ describe('config rpc handler', () => {
       { id: 'plain', name: 'Plain', inputModalities: ['text'] },
       { id: 'unknown', name: 'Unknown' },
     ]);
+  });
+
+  it('model.reasoning：按 provider/model 查询思考级别候选，缺失参数被拒绝', async () => {
+    const reasoningEfforts = vi.fn(async () => ({
+      efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高', description: '更深入' }],
+      defaultEffort: 'low',
+    }));
+    const modelOptions = {
+      providers: () => [],
+      presets: async () => [],
+      models: async () => [],
+      reasoningEfforts,
+    };
+    const { call } = createHarness({ modelOptions });
+    expect(await call(CONFIG_METHODS.modelReasoning, { provider: 'p', model: 'm' })).toEqual({
+      ok: true,
+      value: {
+        efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高', description: '更深入' }],
+        defaultEffort: 'low',
+      },
+    });
+    expect(reasoningEfforts).toHaveBeenCalledWith('p', 'm');
+    for (const payload of [{}, { provider: 'p' }, { provider: '  ', model: 'm' }, { provider: 'p', model: '  ' }]) {
+      expect(await call(CONFIG_METHODS.modelReasoning, payload)).toMatchObject({ ok: false, error: { code: 'config/invalid' } });
+    }
+    expect(reasoningEfforts).toHaveBeenCalledTimes(1);
+  });
+
+  it('model.reasoning：宿主无法给出思考级别时返回专用错误码，未注入候选源时同样降级', async () => {
+    const unavailable = createHarness({
+      modelOptions: {
+        providers: () => [],
+        presets: async () => [],
+        models: async () => [],
+        reasoningEfforts: async () => undefined,
+      },
+    });
+    expect(await unavailable.call(CONFIG_METHODS.modelReasoning, { provider: 'p', model: 'm' })).toMatchObject({
+      ok: false, error: { code: RPC_ERROR_CODES.modelReasoningUnavailable },
+    });
+    expect(await createHarness().call(CONFIG_METHODS.modelReasoning, { provider: 'p', model: 'm' })).toMatchObject({
+      ok: false, error: { code: RPC_ERROR_CODES.modelReasoningUnavailable },
+    });
   });
 });

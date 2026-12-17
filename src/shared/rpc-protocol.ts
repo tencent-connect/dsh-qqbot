@@ -37,6 +37,7 @@ export const CONFIG_METHODS = {
   commands: 'commands.list',
   modelOptions: 'model.options',
   modelCatalog: 'model.catalog',
+  modelReasoning: 'model.reasoning',
 } as const;
 
 /** model.catalog 的单个模型条目 */
@@ -62,6 +63,20 @@ export interface ModelCatalogResult {
   providers: ModelCatalogProvider[];
 }
 
+/** model.reasoning 的单个思考级别（宿主适配器定义的推理强度） */
+export interface ModelReasoningEffort {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+/** model.reasoning 的返回载荷：某个 provider/model 可选的思考级别 */
+export interface ModelReasoningResult {
+  efforts: ModelReasoningEffort[];
+  /** 调用方未指定时宿主会使用的默认思考级别 */
+  defaultEffort?: string;
+}
+
 /** 账号端点的方法名（仅访问控制：配对码与名单） */
 export const ACCOUNT_METHODS = {
   pairStatus: 'pair.status',
@@ -84,4 +99,6 @@ export const RPC_ERROR_CODES = {
   routeMissing: 'transport/404',
   /** 未知方法名（客户端 bug，非用户可见状态） */
   unknownMethod: 'qqbot/unknown-method',
+  /** 宿主无法给出该模型的思考级别（服务不可用、适配器不支持元数据或查询失败） */
+  modelReasoningUnavailable: 'model/reasoning-unavailable',
 } as const;

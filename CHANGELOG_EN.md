@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Support for the dsh 0.3.0-rc.1 host**: the plugin loads and works on 0.3.0-rc.1; 0.2.x hosts are unaffected.
 - **Notice when a question wait expires**: after the `ask_user_question` wait runs out (120 seconds by default), QQ gets a one-line notice and the task goes on.
 - **Idle session eviction configurable in settings**: a "Evict idle sessions" switch under Basics lets you turn eviction on and choose how long a session may sit idle from a list of presets, with no need to edit the config file by hand.
+- **Default reasoning effort in settings**: a new "Reasoning effort" dropdown below the model field lists the reasoning levels the host declares for the selected model, saved as the `reasoningEffort` config option. Leave it at the model default to keep the model's own default. A single conversation can still set its own model and level with `/model`.
 
 ### Fixed
 

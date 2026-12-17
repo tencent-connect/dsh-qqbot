@@ -46,11 +46,13 @@ describe('createModelOptionsProvider', () => {
     expect(provider.providers()).toEqual([]);
     expect(await provider.presets()).toEqual([]);
     expect(await provider.models('any')).toEqual([]);
+    expect(await provider.reasoningEfforts('p', 'm')).toBeUndefined();
 
     const empty = createModelOptionsProvider(ctxWith({}));
     expect(empty.providers()).toEqual([]);
     expect(await empty.presets()).toEqual([]);
     expect(await empty.models('any')).toEqual([]);
+    expect(await empty.reasoningEfforts('p', 'm')).toBeUndefined();
   });
 
   it('提供方为空时不请求 listModels', async () => {
@@ -71,5 +73,56 @@ describe('createModelOptionsProvider', () => {
       { id: 'm1', name: 'M1', description: 'fast' },
       { id: 'm2', name: 'm2' },
     ]);
+  });
+
+  it('读取模型思考级别：透传 efforts、描述与默认值', async () => {
+    const resolveModelInfo = vi.fn(async () => ({
+      reasoning: {
+        efforts: [
+          { id: 'low', name: '低' },
+          { id: 'high', name: '高', description: '更深思考' },
+        ],
+        defaultEffort: 'low',
+      },
+    }));
+    const provider = createModelOptionsProvider(ctxWith({
+      llm: { listProviders: () => [], listModels: async () => [], resolveModelInfo },
+    }));
+    expect(await provider.reasoningEfforts('p', 'm')).toEqual({
+      efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高', description: '更深思考' }],
+      defaultEffort: 'low',
+    });
+    expect(resolveModelInfo).toHaveBeenCalledWith('p', 'm');
+  });
+
+  it('模型未声明思考级别时返回空列表；旧宿主或查询失败时返回 undefined', async () => {
+    const unsupported = createModelOptionsProvider(ctxWith({
+      llm: { listProviders: () => [], listModels: async () => [], resolveModelInfo: async () => ({}) },
+    }));
+    expect(await unsupported.reasoningEfforts('p', 'm')).toEqual({ efforts: [] });
+
+    const failed = createModelOptionsProvider(ctxWith({
+      llm: {
+        listProviders: () => [],
+        listModels: async () => [],
+        resolveModelInfo: async () => { throw new Error('boom'); },
+      },
+    }));
+    expect(await failed.reasoningEfforts('p', 'm')).toBeUndefined();
+
+    const oldHost = createModelOptionsProvider(ctxWith({
+      llm: { listProviders: () => [], listModels: async () => [] },
+    }));
+    expect(await oldHost.reasoningEfforts('p', 'm')).toBeUndefined();
+  });
+
+  it('思考级别查询在 provider 或 model 为空时不访问宿主', async () => {
+    const resolveModelInfo = vi.fn(async () => ({ reasoning: { efforts: [] } }));
+    const provider = createModelOptionsProvider(ctxWith({
+      llm: { listProviders: () => [], listModels: async () => [], resolveModelInfo },
+    }));
+    expect(await provider.reasoningEfforts('  ', 'm')).toBeUndefined();
+    expect(await provider.reasoningEfforts('p', '  ')).toBeUndefined();
+    expect(resolveModelInfo).not.toHaveBeenCalled();
   });
 });

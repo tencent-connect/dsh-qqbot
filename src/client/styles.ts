@@ -190,6 +190,8 @@ const CONFIG_PANEL_CSS = `
 .imqb-cfg-inlineLabel { flex: none; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 /* 原生外观下浏览器会忽略作者写的边框与背景（只有聚焦时才有框），故去掉原生外观；箭头用宿主图标叠在右侧 */
 .imqb-cfg-selectWrap { position: relative; display: inline-flex; }
+.imqb-cfg-selectWrap--block { display: flex; width: 100%; }
+.imqb-cfg-select--block { width: 100%; }
 .imqb-cfg-select {
   box-sizing: border-box; min-width: 120px; height: 32px; padding: 0 28px 0 12px; appearance: none; cursor: pointer;
   border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);

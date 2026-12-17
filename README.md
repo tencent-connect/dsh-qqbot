@@ -98,6 +98,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `appSecret` | string | **必填** | QQ Bot AppSecret（或通过 `QQBOT_SECRET` 环境变量） |
 | `provider` | string | `deepseek-official` | LLM 提供商名称 |
 | `model` | string | `deepseek-chat` | 模型名称 |
+| `reasoningEffort` | string | - | 默认思考级别（推理强度 id，如 `high`）；留空使用所选模型默认值。设置页可在模型下方选择，候选随所选模型变化；仅配合显式配置的 `provider`/`model` 生效 |
 | `preset` | string | - | Agent preset id |
 | `cwd` | string | `~/.dsh-qqbot/workspace` | Agent 工作目录；可在设置页修改，支持绝对路径或 `~` 开头 |
 | `requireMention` | boolean | `true` | 群聊是否需要 @bot 才触发 |

@@ -98,6 +98,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `appSecret` | string | **required** | QQ Bot AppSecret (or via `QQBOT_SECRET` env var) |
 | `provider` | string | `deepseek-official` | LLM provider name |
 | `model` | string | `deepseek-chat` | Model name |
+| `reasoningEffort` | string | - | Default reasoning effort id (for example `high`); leave blank to use the model default. Select it below the model in settings; the choices follow the selected model and apply only together with an explicit `provider`/`model` |
 | `preset` | string | - | Agent preset id |
 | `cwd` | string | `~/.dsh-qqbot/workspace` | Agent working directory; editable in settings, accepts an absolute path or one starting with `~` |
 | `requireMention` | boolean | `true` | Whether group messages require @bot to trigger |

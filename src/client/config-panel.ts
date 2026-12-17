@@ -10,11 +10,11 @@
  * 保留上游的回复、模型与提示词设置，并管理账号访问范围。
  */
 import { createElement, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Input, Switch, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, IconChevronDownOutlineRegular, Input, Switch, SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives';
 
 import { rpcCall, RpcError } from './rpc.ts';
-import { CONFIG_METHODS, CONFIG_RPC_ENDPOINT, RPC_ERROR_CODES, type ModelCatalogResult } from '../shared/rpc-protocol.ts';
-import { configDraft, configPatch, DEFAULT_ACCESS, DEFAULT_VISION, isConfigDirty, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type AccessControlWire, type ConfigDraft, type ConfigWire } from './config-form-state.ts';
+import { CONFIG_METHODS, CONFIG_RPC_ENDPOINT, RPC_ERROR_CODES, type ModelCatalogResult, type ModelReasoningResult } from '../shared/rpc-protocol.ts';
+import { configDraft, configPatch, DEFAULT_ACCESS, DEFAULT_VISION, isConfigDirty, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, reasoningEffortOptions, rebaseConfig, type AccessControlWire, type ConfigDraft, type ConfigWire } from './config-form-state.ts';
 import type { MessageHandlingMode } from '../config.ts';
 import { SlashCommandList } from './slash-command-list.ts';
 import { ComboboxField, type ComboboxOption } from './combobox-field.ts';
@@ -82,6 +82,11 @@ interface PendingConfirmation {
   appId: ConfigWire['appId'];
   changed: Partial<ConfigWire>;
 }
+
+/** 当前所选模型的思考级别候选；ref 标记对应的路由，切换模型后旧结果不会被误用 */
+type ReasoningState =
+  | { ref: string; status: 'ready'; result: ModelReasoningResult }
+  | { ref: string; status: 'error' };
 
 type SaveResult = { kind: 'confirmed' | 'unconfirmed' | 'failed'; message: string };
 
@@ -153,6 +158,7 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
   const [modelChoicesLoading, setModelChoicesLoading] = useState(false);
   const [modelChoicesError, setModelChoicesError] = useState(false);
   const [visionChoices, setVisionChoices] = useState<ComboboxOption[]>([]);
+  const [reasoning, setReasoning] = useState<ReasoningState | null>(null);
 
   // 预设候选来自宿主 agentPresets 服务；不可用时降级为手输
   useEffect(() => {
@@ -205,6 +211,26 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
   const [result, setResult] = useState<SaveResult | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draftNotice, setDraftNotice] = useState<string | null>(null);
+
+  // 思考级别候选随所选「提供方/模型」变化：各模型支持的可选强度由宿主适配器声明，换模型需重新查询
+  const reasoningProvider = draft?.form.provider ?? '';
+  const reasoningModel = draft?.form.model ?? '';
+  const reasoningRef = `${reasoningProvider}\u0000${reasoningModel}`;
+  const reasoningReady = bindPhase === 'bound' && reasoningProvider.trim() !== '' && reasoningModel.trim() !== '';
+  useEffect(() => {
+    if (!reasoningReady) return;
+    const controller = new AbortController();
+    void rpcCall<ModelReasoningResult>(CONFIG_RPC_ENDPOINT, CONFIG_METHODS.modelReasoning, {
+      provider: reasoningProvider, model: reasoningModel,
+    }, 10_000, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setReasoning({ ref: reasoningRef, status: 'ready', result });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReasoning({ ref: reasoningRef, status: 'error' });
+      });
+    return () => controller.abort();
+  }, [reasoningReady, reasoningProvider, reasoningModel, reasoningRef, appId]);
 
   const replaceDraft = useCallback((next: ConfigDraft): void => {
     draftRef.current = next;
@@ -269,7 +295,17 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
   const applyModelRef = useCallback((value: string): void => {
     const current = draftRef.current;
     if (current === null) return;
-    replaceDraft({ ...current, form: { ...current.form, ...parseModelRef(value) } });
+    const next = parseModelRef(value);
+    const modelChanged = next.provider !== (current.form.provider ?? '') || next.model !== (current.form.model ?? '');
+    replaceDraft({
+      ...current,
+      form: {
+        ...current.form,
+        ...next,
+        // 思考级别属于具体模型：换模型后回到模型默认，等新模型的候选加载完再选
+        ...(modelChanged && current.form.reasoningEffort ? { reasoningEffort: '' } : {}),
+      },
+    });
     setResult(null);
   }, [replaceDraft]);
 
@@ -345,6 +381,25 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
   const dirty = isConfigDirty(baseline, form);
   // 合并后的显示值：提供方/模型；仅提供方时保留尾部斜杠，便于继续输入模型名
   const modelRef = modelRefOf(form);
+  const reasoningState = reasoningReady && reasoning?.ref === reasoningRef ? reasoning : null;
+  const reasoningLoading = reasoningReady && reasoningState === null;
+  const reasoningEfforts = reasoningState?.status === 'ready' ? reasoningState.result.efforts : [];
+  const reasoningDefaultEffort = reasoningState?.status === 'ready' ? reasoningState.result.defaultEffort : undefined;
+  const currentReasoningEffort = form.reasoningEffort ?? '';
+  const reasoningOptions = reasoningEffortOptions(reasoningEfforts, currentReasoningEffort, reasoningDefaultEffort);
+  const reasoningUnsupported = reasoningState?.status === 'ready' && reasoningEfforts.length === 0;
+  const reasoningStale = reasoningState?.status === 'ready' && currentReasoningEffort !== ''
+    && !reasoningEfforts.some((effort) => effort.id === currentReasoningEffort);
+  const reasoningDisabled = busy || !reasoningReady || reasoningLoading
+    || (reasoningUnsupported && currentReasoningEffort === '');
+  const selectedReasoningDescription = reasoningEfforts.find((effort) => effort.id === currentReasoningEffort)?.description;
+  let reasoningHelp: string;
+  if (!reasoningReady) reasoningHelp = '先在上方选择「提供方/模型」，再选择思考级别；留空使用模型默认值。';
+  else if (reasoningLoading) reasoningHelp = '正在读取该模型可选的思考级别…';
+  else if (reasoningState?.status === 'error') reasoningHelp = '读取该模型的思考级别失败；可刷新配置重试，或保留当前值/改回模型默认。';
+  else if (reasoningStale) reasoningHelp = `当前值「${currentReasoningEffort}」不在该模型的候选中；请重新选择或改回模型默认。`;
+  else if (reasoningUnsupported) reasoningHelp = '该模型未声明可选的思考级别，留空使用模型默认值。';
+  else reasoningHelp = `${selectedReasoningDescription === undefined ? '' : `${selectedReasoningDescription} `}可选值由模型提供方定义，按思考强度从低到高排列；留空使用模型默认值，单个对话可用 /model 单独调整。`;
   // 仅填了模型（提供方继承默认）且模型 id 自带斜杠：无法与「提供方/模型」区分
   const bareModelWithSlash = (form.provider ?? '') === '' && (form.model ?? '').includes('/');
   // 候选未就绪时不做目录外判断，避免加载期间误报
@@ -445,6 +500,23 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
         panelNotice: modelChoicesError ? '候选加载失败，可直接输入「提供方/模型」' : undefined,
         onChange: applyModelRef,
       }),
+      createElement('div', { className: 'imqb-cfg-field' },
+        createElement('label', { className: 'imqb-cfg-label', htmlFor: 'imqq-reasoning-effort' }, '思考级别'),
+        createElement('span', { className: 'imqb-cfg-selectWrap imqb-cfg-selectWrap--block' },
+          createElement('select', {
+            id: 'imqq-reasoning-effort',
+            className: 'imqb-cfg-select imqb-cfg-select--block',
+            value: currentReasoningEffort,
+            disabled: reasoningDisabled,
+            'aria-busy': reasoningLoading || undefined,
+            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => patch('reasoningEffort', event.target.value),
+          }, ...reasoningOptions.map((option) => createElement('option', {
+            key: option.value === '' ? '\u0000inherit' : option.value, value: option.value,
+          }, option.label))),
+          createElement(IconChevronDownOutlineRegular, { size: 12, className: 'imqb-cfg-selectChevron' }),
+        ),
+        createElement('p', { className: 'imqb-cfg-hint' }, reasoningHelp),
+      ),
       createElement(ComboboxField, {
         key: 'preset', id: 'imqq-preset', label: 'Agent 预设', value: form.preset ?? '',
         placeholder: '留空继承 DSH 默认', options: presets, inheritLabel: '继承 DSH 默认',

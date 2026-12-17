@@ -42,7 +42,7 @@ export interface ConfigRpcOptions {
 /** 设置页可编辑的配置键（白名单：只收用户必要的字段，其余走 patch/env） */
 const EDITABLE_CONFIG_KEYS = new Set([
   'requireMention', 'streaming', 'showToolResults', 'debug',
-  'provider', 'model', 'preset',
+  'provider', 'model', 'reasoningEffort', 'preset',
   'groupPrompt', 'directPrompt',
   'messageHandlingMode',
   'access',
@@ -75,6 +75,7 @@ const EDITABLE_CONFIG_SCHEMAS: Record<string, (value: unknown) => unknown> = {
   debug: (v) => booleanSchema(v, 'debug'),
   provider: stringSchema('provider'),
   model: stringSchema('model'),
+  reasoningEffort: (v) => (stringSchema('reasoningEffort')(v) as string).trim(),
   preset: stringSchema('preset'),
   groupPrompt: stringSchema('groupPrompt'),
   directPrompt: stringSchema('directPrompt'),
@@ -205,10 +206,36 @@ export function createConfigRpcHandler(logger: Logger, options: ConfigRpcOptions
         })));
         return rpcOk({ providers: catalog });
       }
+      case CONFIG_METHODS.modelReasoning:
+        return handleModelReasoning(payload, options);
       default:
         return rpcFailure(RPC_ERROR_CODES.unknownMethod, `未知方法: ${method}`);
     }
   };
+}
+
+/**
+ * 读取某个 provider/model 可选的思考级别。
+ *
+ * 宿主适配器未提供元数据（旧宿主 / 服务缺失）或查询失败时返回专门的错误码，
+ * 设置页据此降级为「保留当前值或模型默认」，不会误报成「该模型不支持」。
+ */
+async function handleModelReasoning(payload: Record<string, unknown>, options: ConfigRpcOptions): Promise<RpcResult> {
+  const { provider, model } = payload;
+  if (typeof provider !== 'string' || typeof model !== 'string' || provider.trim() === '' || model.trim() === '') {
+    return rpcFailure('config/invalid', '查询思考级别需要提供模型提供方与模型名');
+  }
+  if (provider.length > 20000 || model.length > 20000) {
+    return rpcFailure('config/invalid', 'provider 或 model 过长');
+  }
+  const modelOptions = options.modelOptions;
+  const result = modelOptions === undefined || typeof modelOptions.reasoningEfforts !== 'function'
+    ? undefined
+    : await modelOptions.reasoningEfforts(provider, model);
+  if (result === undefined) {
+    return rpcFailure(RPC_ERROR_CODES.modelReasoningUnavailable, `无法读取 ${provider}/${model} 的思考级别`);
+  }
+  return rpcOk(result);
 }
 
 /** 配置回显：当前生效配置（appSecret 剔除）；设置页只编辑子集的嵌套对象仅回显子集键。 */
