@@ -89,9 +89,9 @@ describe('private chat mode lookup (rpc)', () => {
 describe('account card meta row', () => {
   it('puts the FAQ entry next to the version and targets the official FAQ in a new tab', async () => {
     const { PLUGIN_VERSION } = await import('./plugin-version.ts');
-    const { FAQ_URL, accountMetaRow } = await import('./bind-page.ts');
+    const { FAQ_URL, ISSUES_URL, accountMetaRow } = await import('./bind-page.ts');
     const row = accountMetaRow() as ReactElement;
-    const [version, faq] = propsOf(row).children as [ReactElement | null, ReactElement];
+    const [version, faq, issues] = propsOf(row).children as [ReactElement | null, ReactElement, ReactElement];
 
     expect(row.type).toBe('p');
     // 版本未注入时不渲染版本节点，但入口始终在
@@ -107,5 +107,13 @@ describe('account card meta row', () => {
     expect(faqProps.target).toBe('_blank');
     expect(faqProps.rel).toBe('noreferrer noopener');
     expect(faqProps.children).toBe('常见问题');
+
+    // 意见反馈入口：紧跟常见问题，在新窗口打开项目 issue
+    expect(issues.type).toBe('a');
+    const issuesProps = propsOf(issues);
+    expect(issuesProps.href).toBe(ISSUES_URL);
+    expect(issuesProps.target).toBe('_blank');
+    expect(issuesProps.rel).toBe('noreferrer noopener');
+    expect(issuesProps.children).toBe('意见反馈');
   });
 });

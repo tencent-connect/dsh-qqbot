@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
-- **FAQ link in settings**: a "FAQ" link now sits next to the version number in the top-right corner of the account card and opens the official QQ Bot FAQ in a new window; the settings section, main panel, and sidebar bind page share the same entry.
+- **FAQ and feedback links in settings**: "FAQ" and "Feedback" links now sit next to the version number in the top-right corner of the account card and open the official QQ Bot FAQ and the project's GitHub issues in a new window; the settings section, main panel, and sidebar bind page share the same entries.
 - **Support for the dsh 0.3.0-rc.1 host**: the plugin loads and works on 0.3.0-rc.1; 0.2.x hosts are unaffected.
 - **Notice when a question wait expires**: after the `ask_user_question` wait runs out (120 seconds by default), QQ gets a one-line notice and the task goes on.
 - **Idle session eviction configurable in settings**: a "Evict idle sessions" switch under Basics lets you turn eviction on and choose how long a session may sit idle from a list of presets, with no need to edit the config file by hand.

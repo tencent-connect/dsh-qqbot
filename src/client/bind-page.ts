@@ -189,8 +189,11 @@ function ManualForm({ initialAppId, recheck, onCancel }: { initialAppId?: string
 /** QQ 机器人官方 FAQ（账号卡片「常见问题」入口的跳转目标） */
 export const FAQ_URL = 'https://bot.q.qq.com/wiki/bot_FAQ/';
 
+/** 项目 issue 列表（账号卡片「意见反馈」入口的跳转目标） */
+export const ISSUES_URL = 'https://github.com/tencent-connect/dsh-qqbot/issues';
+
 /**
- * 账号卡片首行元信息（靠右）：插件版本 + 常见问题入口。
+ * 账号卡片首行元信息（靠右）：插件版本 + 常见问题 + 意见反馈入口。
  * 版本未注入（'unknown'）时只保留入口，保证 FAQ 在任何构建下都可达。
  * 返回纯元素（不订阅状态、不用宿主组件），便于脱离宿主断言结构。
  */
@@ -206,6 +209,10 @@ export function accountMetaRow(): ReactNode {
       href: FAQ_URL, target: '_blank', rel: 'noreferrer noopener',
       className: 'imqb-link', title: '在新窗口打开常见问题',
     }, '常见问题'),
+    createElement('a', {
+      href: ISSUES_URL, target: '_blank', rel: 'noreferrer noopener',
+      className: 'imqb-link', title: '在新窗口打开意见反馈（GitHub Issue）',
+    }, '意见反馈'),
   );
 }
 
