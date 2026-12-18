@@ -144,14 +144,16 @@ describe('/model 模型列表按提供方分组', () => {
 
     expect(text).toContain('**DeepSeek 官方 (deepseek-official)**');
     expect(text).toContain('**volc**');
-    // 切换命令仍然带上提供方，两个同名模型指向不同的路由
-    expect(text).toContain('text="/model deepseek-official/v4-flash"');
-    expect(text).toContain('text="/model volc/v4-flash"');
+    // 切换命令仍然带上提供方，两个同名模型指向不同的路由（属性值按 QQ 约束 urlencode）
+    const officialCmd = encodeURIComponent('/model deepseek-official/v4-flash');
+    const volcCmd = encodeURIComponent('/model volc/v4-flash');
+    expect(text).toContain(`text="${officialCmd}"`);
+    expect(text).toContain(`text="${volcCmd}"`);
     const first = text.indexOf('DeepSeek 官方 (deepseek-official)');
     const second = text.indexOf('**volc**');
     expect(first).toBeLessThan(second);
-    expect(text.indexOf('/model deepseek-official/v4-flash')).toBeLessThan(second);
-    expect(text.indexOf('/model volc/v4-flash')).toBeGreaterThan(second);
+    expect(text.indexOf(officialCmd)).toBeLessThan(second);
+    expect(text.indexOf(volcCmd)).toBeGreaterThan(second);
   });
 
   it('当前模型一并标出提供方', async () => {

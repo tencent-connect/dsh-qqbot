@@ -10,6 +10,7 @@ import type { CommandDeps, CategorizedCommand } from './types.ts';
 import type { ModelEntry, ModelRoute } from '../model/types.ts';
 import type { ModelSwitchOutcome } from '../session/types.ts';
 import { getScopePeer, sendMarkdownChunked } from '../shared/index.ts';
+import { renderCmdInput } from './cmd-input.ts';
 
 const USAGE = '用法: /model provider/model [推理强度]\n示例: /model deepseek-official/deepseek-v4-flash high';
 
@@ -101,7 +102,7 @@ export function modelCommand({ manager, config }: CommandDeps): CategorizedComma
             lines.push(`**推理强度:** ${effortName}`);
             lines.push('', '**可切换的推理强度（点击切换）:**');
             for (const entry of info.efforts) {
-              lines.push(`<qqbot-cmd-input text="/model ${modelPath} ${entry.id}" show="/model ${entry.name}"/>`);
+              lines.push(renderCmdInput(`/model ${modelPath} ${entry.id}`, `/model ${entry.name}`));
             }
           }
         }
@@ -112,7 +113,7 @@ export function modelCommand({ manager, config }: CommandDeps): CategorizedComma
             lines.push('', `**${providerTitle(group)}**`);
             for (const m of group.models) {
               const modelPath = `${m.provider}/${m.id}`;
-              lines.push(`<qqbot-cmd-input text="/model ${modelPath}" show="/model ${m.name ?? modelPath}"/>`);
+              lines.push(renderCmdInput(`/model ${modelPath}`, `/model ${m.name ?? modelPath}`));
             }
           }
         }
