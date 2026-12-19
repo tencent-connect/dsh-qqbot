@@ -23,6 +23,7 @@ import { buildUserAgent } from '../shared/index.ts';
 import type { ImQQBotConfig } from '../config.ts';
 import type { ChatScope, Logger } from '../types.ts';
 import { AccountAccessService } from '../runtime/account-service.ts';
+import { createQQBotService } from '../runtime/qqbot-service.ts';
 import { createAccountRpcHandler } from '../runtime/account-routes.ts';
 import { createConfigRpcHandler } from '../runtime/config-routes.ts';
 import { createModelOptionsProvider } from '../runtime/model-options.ts';
@@ -77,6 +78,19 @@ export async function bootstrapGateway(
   bot.on('connection', (state, previous) => {
     logger.info(`gateway connection: ${previous} → ${state}`);
   });
+
+  // ── 主动投递服务：把「会话 → 地址」和「主动发送」交给其他插件（#24） ──
+  // 只读查询 + 发送，不暴露 bot 实例；宿主没有 ctx.provide 时静默跳过，
+  // 本插件自身行为不变。
+  const delivery = createQQBotService({
+    appId: config.appId,
+    addressOf: (sessionId) => manager.deliveryAddress(sessionId),
+    sendMarkdown: (target, text) => sendResolvedMarkdown(bot, target, text),
+  });
+  const provide = (ctx as unknown as { provide?: unknown }).provide;
+  if (typeof provide === 'function') {
+    (ctx as unknown as { provide(name: string, value: unknown): void }).provide('qqbot', delivery);
+  }
 
   // ── 中间件链 ──
   setupMiddlewares(bot, config, manager, logger);
