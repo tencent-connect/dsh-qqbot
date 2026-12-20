@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addExtraRoot, configDraft, configPatch, DEFAULT_IDLE_TIMEOUT_MS, extraRootError, idleTimeoutOptions, isBroadRoot, isConfigDirty, MAX_EXTRA_ROOTS, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, rebaseConfig, type ConfigWire } from './config-form-state.ts';
+import { addExtraRoot, configDraft, configPatch, DEFAULT_IDLE_TIMEOUT_MS, extraRootError, idleTimeoutOptions, isBroadRoot, isConfigDirty, MAX_EXTRA_ROOTS, modelRefOf, normalizeConfig, parseConfigDraft, parseModelRef, reasoningEffortOptions, rebaseConfig, type ConfigWire } from './config-form-state.ts';
 import { MAX_SESSION_IDLE_TIMEOUT_MS } from '../shared/session-idle-timeout.ts';
 
 function baseline(): ConfigWire {
@@ -131,6 +131,47 @@ describe('merged provider/model reference', () => {
     expect(parseModelRef(modelRefOf(form))).toEqual({ provider: 'deepseek', model: 'deepseek-chat' });
     const providerOnly: ConfigWire = { provider: 'deepseek', model: '' };
     expect(parseModelRef(modelRefOf(providerOnly))).toEqual({ provider: 'deepseek', model: '' });
+  });
+});
+
+describe('reasoning effort setting', () => {
+  it('submits a trimmed reasoningEffort and keeps it through a stored draft', () => {
+    const base = baseline();
+    const form: ConfigWire = { ...base, reasoningEffort: ' high ' };
+
+    expect(configPatch(base, normalizeConfig(form))).toEqual({ reasoningEffort: 'high' });
+    expect(rebaseConfig(base, form, { ...base, streaming: false }).reasoningEffort).toBe(' high ');
+    expect(parseConfigDraft(configDraft(base, { ...base, reasoningEffort: 'high' }))?.form.reasoningEffort).toBe('high');
+    expect(parseConfigDraft({ baseline: base, form: { ...base, reasoningEffort: 42 } })).toBeUndefined();
+  });
+
+  it('lets an empty reasoningEffort clear a saved level back to the model default', () => {
+    const base: ConfigWire = { ...baseline(), reasoningEffort: 'high' };
+    expect(configPatch(base, { ...base, reasoningEffort: '' })).toEqual({ reasoningEffort: '' });
+    expect(rebaseConfig(base, { ...base, reasoningEffort: '' }, base).reasoningEffort).toBe('');
+  });
+
+  it('offers the model default first, then the host efforts in order', () => {
+    const efforts = [{ id: 'low', name: '低' }, { id: 'medium', name: '中' }, { id: 'high', name: '高' }];
+    expect(reasoningEffortOptions(efforts, '')).toEqual([
+      { value: '', label: '模型默认' },
+      { value: 'low', label: '低' },
+      { value: 'medium', label: '中' },
+      { value: 'high', label: '高' },
+    ]);
+    expect(reasoningEffortOptions(efforts, '', 'medium')[0]).toEqual({ value: '', label: '模型默认（中）' });
+    expect(reasoningEffortOptions(efforts, '', '')[0]).toEqual({ value: '', label: '模型默认' });
+  });
+
+  it('keeps a current value outside the catalog selectable instead of silently dropping it', () => {
+    const options = reasoningEffortOptions([{ id: 'high', name: '高' }], 'turbo', 'high');
+    expect(options.map((option) => option.value)).toEqual(['', 'high', 'turbo']);
+    expect(options.at(-1)?.label).toBe('turbo（当前配置）');
+    expect(reasoningEffortOptions([], '')).toEqual([{ value: '', label: '模型默认' }]);
+    expect(reasoningEffortOptions([], 'high')).toEqual([
+      { value: '', label: '模型默认' },
+      { value: 'high', label: 'high（当前配置）' },
+    ]);
   });
 });
 

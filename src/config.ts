@@ -82,6 +82,11 @@ export interface ImQQBotConfig {
   provider?: string;
   /** 模型名称 */
   model?: string;
+  /**
+   * 默认思考级别（推理强度 id，如 high）。
+   * 留空或未设置时使用所选模型的默认值；仅随 config.provider/model 一起生效。
+   */
+  reasoningEffort?: string;
   /** Agent preset id */
   preset?: string;
   /** Agent 工作目录（缺省 ~/.dsh-qqbot/workspace，不随宿主进程 cwd） */
@@ -137,6 +142,7 @@ export const ConfigSchema: Schema<ImQQBotConfig> = Schema.object({
   appSecret: Schema.string().default('').description('QQ 机器人 AppSecret'),
   provider: Schema.string().description('LLM provider name'),
   model: Schema.string().description('Model name'),
+  reasoningEffort: Schema.string().description('默认思考级别（推理强度）；留空使用所选模型默认值'),
   preset: Schema.string().description('Agent preset id'),
   cwd: Schema.string().description('Agent working directory (default ~/.dsh-qqbot/workspace)'),
   requireMention: Schema.boolean().default(true).description('群聊是否需要@bot触发'),

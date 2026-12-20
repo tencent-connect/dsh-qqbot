@@ -6,6 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { Logger } from '../types.ts';
+import type { ModelReasoningResult } from '../shared/rpc-protocol.ts';
 
 /** 一个可选项（provider / model / preset 共用形态） */
 export interface ModelOptionItem {
@@ -23,12 +24,21 @@ export interface ModelOptionsProvider {
   providers(): ModelOptionItem[];
   presets(): Promise<ModelOptionItem[]>;
   models(provider: string): Promise<ModelOptionItem[]>;
+  /** 某个 provider/model 可选的思考级别；无法得知（服务缺失/查询失败）时返回 undefined */
+  reasoningEfforts(provider: string, model: string): Promise<ModelReasoningResult | undefined>;
 }
 
 /** 宿主 llm 服务的最小接口（listProviders 同步，listModels 异步） */
 interface LlmServiceLike {
   listProviders(): Array<{ id: string; name: string } | string>;
   listModels(provider: string): Promise<readonly { id: string; name?: string; description?: string; inputModalities?: readonly string[] }[]>;
+  /** 返回模型元数据（含思考级别）；旧宿主可能不提供，缺失时思考级别能力降级 */
+  resolveModelInfo?(provider: string, model: string): Promise<{
+    reasoning?: {
+      efforts: readonly { id: string; name: string; description?: string }[];
+      defaultEffort?: string;
+    };
+  }>;
 }
 
 /** 宿主 agentPresets 服务的最小接口 */
@@ -101,6 +111,27 @@ export function createModelOptionsProvider(ctx: Context, logger?: Logger): Model
       } catch (err) {
         logger?.warn(`model options: listModels(${provider}) failed: ${err instanceof Error ? err.message : String(err)}`);
         return [];
+      }
+    },
+
+    async reasoningEfforts(provider, model) {
+      const llm = llmService(ctx);
+      if (llm === undefined || typeof llm.resolveModelInfo !== 'function'
+        || provider.trim() === '' || model.trim() === '') return undefined;
+      try {
+        const info = await llm.resolveModelInfo(provider, model);
+        const reasoning = info?.reasoning;
+        return {
+          efforts: (reasoning?.efforts ?? []).map(effort => ({
+            id: effort.id,
+            name: effort.name,
+            ...(effort.description === undefined ? {} : { description: effort.description }),
+          })),
+          ...(reasoning?.defaultEffort ? { defaultEffort: reasoning.defaultEffort } : {}),
+        };
+      } catch (err) {
+        logger?.warn(`model options: resolveModelInfo(${provider}/${model}) failed: ${err instanceof Error ? err.message : String(err)}`);
+        return undefined;
       }
     },
   };

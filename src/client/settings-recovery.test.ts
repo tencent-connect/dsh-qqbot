@@ -247,6 +247,8 @@ describe('QQ settings recovery', () => {
           return { providers: [], presets: [] };
         case CONFIG_METHODS.modelCatalog:
           return { providers: [{ id: 'deepseek', name: 'DeepSeek', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }] }] };
+        case CONFIG_METHODS.modelReasoning:
+          return { efforts: [] };
         case CONFIG_METHODS.commands:
           return { commands: [] };
         case CONFIG_METHODS.configSet: {
@@ -273,6 +275,71 @@ describe('QQ settings recovery', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(writes[0]).toMatchObject({ expectedAppId: 'bot', provider: 'openai', model: 'gpt-4o' });
+  });
+
+  it('adds a thinking-level select below the model that follows the model and saves the chosen level', async () => {
+    vi.useFakeTimers();
+    const writes: ConfigWire[] = [];
+    const reasoningCalls: Array<{ provider: string; model: string }> = [];
+    let config: ConfigWire = { appId: 'bot', provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' };
+    rpcBus.dispatch = async (_endpoint, method, payload) => {
+      switch (method) {
+        case CONFIG_METHODS.configGet:
+          return { config };
+        case CONFIG_METHODS.modelOptions:
+          return { providers: [], presets: [] };
+        case CONFIG_METHODS.modelCatalog:
+          return { providers: [{ id: 'deepseek', name: 'DeepSeek', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }, { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' }] }] };
+        case CONFIG_METHODS.commands:
+          return { commands: [] };
+        case CONFIG_METHODS.modelReasoning: {
+          const { provider, model } = payload as { provider: string; model: string };
+          reasoningCalls.push({ provider, model });
+          return model === 'deepseek-reasoner'
+            ? { efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], defaultEffort: 'low' }
+            : { efforts: [{ id: 'low', name: '低' }, { id: 'medium', name: '中' }, { id: 'high', name: '高' }], defaultEffort: 'medium' };
+        }
+        case CONFIG_METHODS.configSet: {
+          const patch = payload as unknown as ConfigWire;
+          writes.push(patch);
+          config = { ...config, ...patch };
+          return { ok: true };
+        }
+        default:
+          return {};
+      }
+    };
+
+    const render = mount(() => ConfigPanel({ bindPhase: 'bound', appId: 'bot' }));
+    const reasoningSelect = () => find(render(), props => props.id === 'imqq-reasoning-effort')!.props;
+    const optionLabels = (): ReactNode[] => {
+      const children = reasoningSelect().children;
+      return (Array.isArray(children) ? children : [children])
+        .filter((child): child is ReactElement<{ children?: ReactNode }> => isValidElement(child))
+        .map(child => child.props.children);
+    };
+    render();
+    await vi.advanceTimersByTimeAsync(0);
+    render();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(reasoningSelect().value).toBe('high');
+    expect(reasoningSelect().disabled).toBe(false);
+    expect(reasoningCalls.at(-1)).toEqual({ provider: 'deepseek', model: 'deepseek-chat' });
+    expect(optionLabels()).toEqual(['模型默认（中）', '低', '中', '高']);
+
+    (reasoningSelect().onChange as unknown as (event: { target: { value: string } }) => void)({ target: { value: 'low' } });
+    find(render(), props => !!props.onSubmit)!.props.onSubmit!({ preventDefault() {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writes[0]).toMatchObject({ expectedAppId: 'bot', reasoningEffort: 'low' });
+
+    find(render(), props => props.id === 'imqq-model')!.props.onChange!('deepseek/deepseek-reasoner');
+    render();
+    expect(reasoningSelect().value).toBe('');
+    await vi.advanceTimersByTimeAsync(0);
+    render();
+    expect(reasoningCalls.at(-1)).toEqual({ provider: 'deepseek', model: 'deepseek-reasoner' });
+    expect(optionLabels()).toEqual(['模型默认（低）', '低', '高']);
   });
 
   it('keeps a valid code usable through a missing endpoint and stops on a confirmed end', async () => {

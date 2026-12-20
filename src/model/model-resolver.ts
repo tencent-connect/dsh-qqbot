@@ -76,14 +76,7 @@ export class ModelResolver {
    * 因此兜底到默认链，确保 agent.options.model 始终有值。
    */
   getResumeRoute(sessionKey: string): ModelRoute | undefined {
-    const override = this.prefs.getOverride(sessionKey);
-    if (override) return override;
-
-    if (this.config.provider && this.config.model) {
-      return { provider: this.config.provider, model: this.config.model };
-    }
-
-    return this.resolveDefault();
+    return this.getEffectiveRoute(sessionKey);
   }
 
   /**
@@ -159,11 +152,13 @@ export class ModelResolver {
    *
    * 优先级：config 显式指定 > settings.yaml（只读） > 宿主 agentDefaultModel
    * 最终兜底 deepseek-official/deepseek-v4-flash，确保 {{model}} 变量始终有值。
+   *
+   * config 显式指定模型时，config.reasoningEffort（若非空）一并作为默认思考级别；
+   * 其它来源的路由没有思考级别信息，保持原样（使用模型默认值）。
    */
   resolveDefault(): ModelRoute {
-    if (this.config.provider && this.config.model) {
-      return { provider: this.config.provider, model: this.config.model };
-    }
+    const configured = this.resolveConfiguredRoute();
+    if (configured) return configured;
 
     const fromSettings = this.settings.readDefaultRoute();
     if (fromSettings) return fromSettings;
@@ -172,6 +167,17 @@ export class ModelResolver {
     if (fromHost) return fromHost;
 
     return { provider: 'deepseek-official', model: 'deepseek-v4-flash' };
+  }
+
+  /** config 显式指定的默认模型路由；思考级别留空时不写该字段（交给模型默认值） */
+  private resolveConfiguredRoute(): ModelRoute | undefined {
+    if (!this.config.provider || !this.config.model) return undefined;
+    const effort = this.config.reasoningEffort?.trim();
+    return {
+      provider: this.config.provider,
+      model: this.config.model,
+      ...(effort ? { reasoningEffort: effort } : {}),
+    };
   }
 
   /**
