@@ -206,7 +206,7 @@ export function reasoningEffortOptions(
   const nameOf = (id: string): string => efforts.find((effort) => effort.id === id)?.name ?? id;
   const options: ReasoningEffortChoice[] = [{
     value: '',
-    label: defaultEffort === undefined ? '模型默认' : `模型默认（${nameOf(defaultEffort)}）`,
+    label: !defaultEffort ? '模型默认' : `模型默认（${nameOf(defaultEffort)}）`,
   }];
   for (const effort of efforts) {
     options.push({ value: effort.id, label: effort.name ?? effort.id });

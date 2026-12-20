@@ -160,6 +160,7 @@ describe('reasoning effort setting', () => {
       { value: 'high', label: '高' },
     ]);
     expect(reasoningEffortOptions(efforts, '', 'medium')[0]).toEqual({ value: '', label: '模型默认（中）' });
+    expect(reasoningEffortOptions(efforts, '', '')[0]).toEqual({ value: '', label: '模型默认' });
   });
 
   it('keeps a current value outside the catalog selectable instead of silently dropping it', () => {

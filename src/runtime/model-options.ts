@@ -127,7 +127,7 @@ export function createModelOptionsProvider(ctx: Context, logger?: Logger): Model
             name: effort.name,
             ...(effort.description === undefined ? {} : { description: effort.description }),
           })),
-          ...(reasoning?.defaultEffort === undefined ? {} : { defaultEffort: reasoning.defaultEffort }),
+          ...(reasoning?.defaultEffort ? { defaultEffort: reasoning.defaultEffort } : {}),
         };
       } catch (err) {
         logger?.warn(`model options: resolveModelInfo(${provider}/${model}) failed: ${err instanceof Error ? err.message : String(err)}`);

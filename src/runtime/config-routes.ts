@@ -4,7 +4,7 @@
  * 已绑定态的配置页数据面：
  * - config.get / config.set：配置回显与白名单写入（账号一致性 + 授权版本校验）
  * - commands.list：斜杠命令清单（供权限 UI 展示）
- * - model.options / model.catalog：模型提供方、模型（含输入模态）、Agent 预设候选
+ * - model.options / model.catalog / model.reasoning：模型提供方、模型（含输入模态）、思考级别、Agent 预设候选
  *
  * 经宿主 Connection 共享通道调用（rpc-carrier.ts 注册）：来源围栏与浏览器
  * 认证由宿主在 handler 之前施加，本模块只做授权后的业务校验。
@@ -222,18 +222,23 @@ export function createConfigRpcHandler(logger: Logger, options: ConfigRpcOptions
  */
 async function handleModelReasoning(payload: Record<string, unknown>, options: ConfigRpcOptions): Promise<RpcResult> {
   const { provider, model } = payload;
-  if (typeof provider !== 'string' || typeof model !== 'string' || provider.trim() === '' || model.trim() === '') {
+  if (typeof provider !== 'string' || typeof model !== 'string') {
     return rpcFailure('config/invalid', '查询思考级别需要提供模型提供方与模型名');
   }
-  if (provider.length > 20000 || model.length > 20000) {
+  const trimmedProvider = provider.trim();
+  const trimmedModel = model.trim();
+  if (trimmedProvider === '' || trimmedModel === '') {
+    return rpcFailure('config/invalid', '查询思考级别需要提供模型提供方与模型名');
+  }
+  if (trimmedProvider.length > 20000 || trimmedModel.length > 20000) {
     return rpcFailure('config/invalid', 'provider 或 model 过长');
   }
   const modelOptions = options.modelOptions;
   const result = modelOptions === undefined || typeof modelOptions.reasoningEfforts !== 'function'
     ? undefined
-    : await modelOptions.reasoningEfforts(provider, model);
+    : await modelOptions.reasoningEfforts(trimmedProvider, trimmedModel);
   if (result === undefined) {
-    return rpcFailure(RPC_ERROR_CODES.modelReasoningUnavailable, `无法读取 ${provider}/${model} 的思考级别`);
+    return rpcFailure(RPC_ERROR_CODES.modelReasoningUnavailable, `无法读取 ${trimmedProvider}/${trimmedModel} 的思考级别`);
   }
   return rpcOk(result);
 }

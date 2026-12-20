@@ -101,6 +101,15 @@ describe('createModelOptionsProvider', () => {
     }));
     expect(await unsupported.reasoningEfforts('p', 'm')).toEqual({ efforts: [] });
 
+    const emptyDefault = createModelOptionsProvider(ctxWith({
+      llm: {
+        listProviders: () => [],
+        listModels: async () => [],
+        resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'low', name: '低' }], defaultEffort: '' } }),
+      },
+    }));
+    expect(await emptyDefault.reasoningEfforts('p', 'm')).toEqual({ efforts: [{ id: 'low', name: '低' }] });
+
     const failed = createModelOptionsProvider(ctxWith({
       llm: {
         listProviders: () => [],

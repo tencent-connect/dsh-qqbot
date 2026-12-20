@@ -450,7 +450,7 @@ describe('config rpc handler', () => {
       reasoningEfforts,
     };
     const { call } = createHarness({ modelOptions });
-    expect(await call(CONFIG_METHODS.modelReasoning, { provider: 'p', model: 'm' })).toEqual({
+    expect(await call(CONFIG_METHODS.modelReasoning, { provider: ' p ', model: ' m ' })).toEqual({
       ok: true,
       value: {
         efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高', description: '更深入' }],
