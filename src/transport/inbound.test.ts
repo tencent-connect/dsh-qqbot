@@ -73,10 +73,14 @@ function makeAgent(status: 'idle' | 'running'): DshAgent {
   } as unknown as DshAgent;
 }
 
-function makeCtx(content: string): MiddlewareContext {
+function makeCtx(
+  content: string,
+  message: Record<string, unknown> = {},
+  state: Record<string, unknown> = {},
+): MiddlewareContext {
   return {
-    message: { kind: 'c2c', senderId: 'U1', content, messageId: 'm1' },
-    state: {},
+    message: { kind: 'c2c', senderId: 'U1', content, messageId: 'm1', raw: { author: {} }, ...message },
+    state,
     bot: { sendMarkdown: vi.fn(async () => {}) },
   } as unknown as MiddlewareContext;
 }
@@ -87,8 +91,14 @@ function makeManager(agent: DshAgent): SessionManager {
   } as unknown as SessionManager;
 }
 
-function makeConfig(mode: 'queue' | 'interrupt'): ImQQBotConfig {
-  return { messageHandlingMode: mode, appId: 'app1' } as ImQQBotConfig;
+function makeConfig(mode: 'queue' | 'interrupt', overrides: Partial<ImQQBotConfig> = {}): ImQQBotConfig {
+  return { messageHandlingMode: mode, appId: 'app1', ...overrides } as ImQQBotConfig;
+}
+
+function sentText(agent: DshAgent): string {
+  const call = vi.mocked(agent.followup).mock.calls[0];
+  const message = call?.[0] as unknown as { content?: Array<{ text?: string }> };
+  return (message.content ?? []).map((block) => block.text ?? '').join('');
 }
 
 const logger: Logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger;
@@ -117,5 +127,73 @@ describe('handleInbound 消息处理方式分派', () => {
     expect(agent.steer).toHaveBeenCalledTimes(1);
     expect(agent.followup).not.toHaveBeenCalled();
     expect(agent.whenIdle).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleInbound 私聊发送者标识', () => {
+  it('默认关闭：私聊正文保持原样，不带发送者前缀', async () => {
+    const agent = makeAgent('idle');
+    await handleInbound(
+      makeCtx('hello', { senderName: '小明' }),
+      makeManager(agent),
+      makeConfig('queue'),
+      logger,
+      inputs,
+    );
+
+    expect(sentText(agent)).toBe('hello');
+  });
+
+  it('开启后：私聊正文带 [昵称 (openid)] 前缀，格式与群聊一致', async () => {
+    const agent = makeAgent('idle');
+    await handleInbound(
+      makeCtx('hello', { senderName: '小明' }),
+      makeManager(agent),
+      makeConfig('queue', { c2cShowSenderId: true }),
+      logger,
+      inputs,
+    );
+
+    expect(sentText(agent)).toBe('[小明 (U1)] hello');
+  });
+
+  it('开启后：SDK 未提供 senderName 时从 raw.author.username 读取昵称', async () => {
+    const agent = makeAgent('idle');
+    const senderId = '104B2ED10BF10F1B96EFE0AC5C568AB4';
+    await handleInbound(
+      makeCtx('你好', { senderId, raw: { author: { user_openid: senderId, username: '松HYS' } } }),
+      makeManager(agent),
+      makeConfig('queue', { c2cShowSenderId: true }),
+      logger,
+      inputs,
+    );
+
+    expect(sentText(agent)).toBe(`[松HYS (${senderId})] 你好`);
+  });
+
+  it('开启后没有昵称：用 openid 前 8 位作为显示名', async () => {
+    const agent = makeAgent('idle');
+    await handleInbound(
+      makeCtx('你好', { senderId: 'openid-1234567890' }),
+      makeManager(agent),
+      makeConfig('queue', { c2cShowSenderId: true }),
+      logger,
+      inputs,
+    );
+
+    expect(sentText(agent)).toBe('[openid-1 (openid-1234567890)] 你好');
+  });
+
+  it('群聊消息保持原有格式和 @ 标记', async () => {
+    const agent = makeAgent('idle');
+    await handleInbound(
+      makeCtx('hi', { kind: 'group', groupOpenid: 'G1', senderName: '小红' }, { mention: { wasMentioned: true } }),
+      makeManager(agent),
+      makeConfig('queue'),
+      logger,
+      inputs,
+    );
+
+    expect(sentText(agent)).toBe('[小红 (U1)] hi (@you)');
   });
 });

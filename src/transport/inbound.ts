@@ -22,6 +22,7 @@ import {
   type MediaKind,
 } from './attachment.ts';
 import { clearGroupHistory } from '../features/history-store.ts';
+import { messageSenderName } from '../shared/message-sender-name.ts';
 import { ARCHIVED_SESSION_NOTICE, SESSION_BUSY_NOTICE } from '../shared/session-notice.ts';
 import type { MiddlewareContext } from '@tencent-connect/qqbot-nodejs';
 
@@ -127,7 +128,7 @@ export async function handleInbound(
   };
 
   // ── 组装 agentBody（下载结果经 mwState.downloadedFiles 提供） ──
-  const agentBody = assembleAgentBody(msg, mwState, scope, logger);
+  const agentBody = assembleAgentBody(msg, mwState, scope, logger, config.c2cShowSenderId === true, messageSenderName(ctx.message));
 
   if (!agentBody) return;
 
@@ -204,6 +205,8 @@ function assembleAgentBody(
   state: MiddlewareState,
   scope: ChatScope,
   logger: Logger,
+  c2cShowSenderId: boolean,
+  senderName?: string,
 ): string | null {
   const isGroup = scope === 'group';
   const wasMentioned = state.mention?.wasMentioned ?? false;
@@ -213,7 +216,7 @@ function assembleAgentBody(
   if (isEmptyMessage(userContent, msg.attachments, isGroup, wasMentioned)) return null;
 
   const quotePart = buildQuotePart(state.quote);
-  const userMessage = buildUserMessage(userContent, quotePart, msg.senderId, msg.senderName, isGroup, wasMentioned);
+  const userMessage = buildUserMessage(userContent, quotePart, msg.senderId, senderName, isGroup, wasMentioned, c2cShowSenderId);
 
   const dynamicCtx = buildDynamicCtx(msg, state);
 
@@ -288,12 +291,13 @@ function buildUserMessage(
   senderName: string | undefined,
   isGroup: boolean,
   wasMentioned: boolean,
+  c2cShowSenderId: boolean,
 ): string {
-  if (!isGroup) {
+  if (!isGroup && !c2cShowSenderId) {
     return `${quotePart}${userContent}`;
   }
 
-  const mentionTag = wasMentioned ? ' (@you)' : '';
+  const mentionTag = isGroup && wasMentioned ? ' (@you)' : '';
   const displayName = senderName ?? shortSenderId(senderId);
   const senderTag = `[${displayName} (${senderId})]`;
   return `${quotePart}${senderTag} ${userContent}${mentionTag}`;

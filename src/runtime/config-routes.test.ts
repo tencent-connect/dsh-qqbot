@@ -321,6 +321,17 @@ describe('config rpc handler', () => {
     expect(await call(CONFIG_METHODS.configSet, { requireMention: 'yes' })).toMatchObject({ ok: false, error: { code: 'config/invalid', message: expect.stringContaining('布尔') } });
   });
 
+  it('config.set：c2cShowSenderId 接受布尔值，非布尔值拒绝', async () => {
+    const onUpdateConfig = vi.fn(() => true);
+    const { call } = createHarness({ onUpdateConfig });
+    expect(await call(CONFIG_METHODS.configSet, { c2cShowSenderId: true })).toMatchObject({ ok: true });
+    expect(onUpdateConfig).toHaveBeenLastCalledWith({ c2cShowSenderId: true });
+    expect(await call(CONFIG_METHODS.configSet, { c2cShowSenderId: 'yes' })).toMatchObject({
+      ok: false, error: { code: 'config/invalid', message: expect.stringContaining('c2cShowSenderId') },
+    });
+    expect(onUpdateConfig).toHaveBeenCalledTimes(1);
+  });
+
   it('config.set：messageHandlingMode 合法值通过，非法值拒绝', async () => {
     const onUpdateConfig = vi.fn(() => true);
     const { call } = createHarness({ onUpdateConfig });

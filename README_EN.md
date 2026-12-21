@@ -102,7 +102,8 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `cwd` | string | `~/.dsh-qqbot/workspace` | Agent working directory; editable in settings, accepts an absolute path or one starting with `~` |
 | `requireMention` | boolean | `true` | Whether group messages require @bot to trigger |
 | `groupPrompt` | string | - | Extra system prompt for group chats |
-| `directPrompt` | string | - | Extra system prompt for direct chats |
+| `directPrompt` | string | - | Extra system prompt for direct chats; with `c2cShowSenderId` enabled, use it to describe how the sender tag should be handled |
+| `c2cShowSenderId` | boolean | `false` | Whether direct messages carry a `[nickname (openid)]` prefix like group messages; editable in settings |
 | `textChunkLimit` | number | `4500` | Max chars per message |
 | `streaming` | boolean | `true` | Enable streaming output (always disabled in groups) |
 | `sessionIdleTimeout` | number | `0` | Session idle timeout (ms); `<=0` disables eviction (the default; sessions are managed by the host); can be toggled with a preset duration in the settings page. When enabled, an idle session is disposed and disappears from the host sidebar until its next message |

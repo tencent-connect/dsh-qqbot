@@ -37,6 +37,11 @@ describe('ConfigSchema 默认值（内层外层默认必须对齐：#94-1 不变
     expect(cfg.sessionIdleTimeout).toBe(0);
   });
 
+  it('私聊发送者标识默认关闭，可显式开启', () => {
+    expect(ConfigSchema({}).c2cShowSenderId).toBe(false);
+    expect(ConfigSchema({ c2cShowSenderId: true }).c2cShowSenderId).toBe(true);
+  });
+
   it.each([
     [{}, 'c2c'],
     [{ proactiveDelivery: {} }, 'c2c'],
