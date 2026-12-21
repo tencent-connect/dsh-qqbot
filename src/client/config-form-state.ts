@@ -28,6 +28,7 @@ export interface ConfigWire {
   requireMention?: boolean;
   streaming?: boolean;
   showToolResults?: boolean;
+  c2cShowSenderId?: boolean;
   debug?: boolean;
   provider?: string;
   model?: string;
@@ -42,7 +43,7 @@ export interface ConfigWire {
   sendFile?: SendFileWire;
 }
 
-const EDITABLE_KEYS = ['access', 'requireMention', 'streaming', 'showToolResults', 'debug',
+const EDITABLE_KEYS = ['access', 'requireMention', 'streaming', 'showToolResults', 'c2cShowSenderId', 'debug',
   'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'messageHandlingMode', 'cwd',
   'sessionIdleTimeout', 'vision', 'sendFile'] as const;
 const ACCESS_KEYS = ['c2cMode', 'c2cAllow', 'groupMode', 'groupAllow', 'commandMode'] as const;
@@ -227,7 +228,7 @@ export function parseConfigDraft(value: unknown): ConfigDraft | undefined {
     for (const key of ['appId', 'accessRevision', 'provider', 'model', 'preset', 'groupPrompt', 'directPrompt', 'cwd']) {
       if (fields[key] !== undefined && typeof fields[key] !== 'string') return false;
     }
-    for (const key of ['requireMention', 'streaming', 'showToolResults', 'debug']) {
+    for (const key of ['requireMention', 'streaming', 'showToolResults', 'c2cShowSenderId', 'debug']) {
       if (fields[key] !== undefined && typeof fields[key] !== 'boolean') return false;
     }
     // 草稿只要求是有限数字：配置文件里手写的 -1（不回收）或超出设置页范围的值是合法的已保存配置，

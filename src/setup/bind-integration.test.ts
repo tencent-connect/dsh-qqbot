@@ -138,6 +138,7 @@ describe('绑定链路 × 真实 persist 落盘（#53 回归）', () => {
       requireMention: false,
       streaming: false,
       showToolResults: true,
+      c2cShowSenderId: true,
       debug: true,
       provider: 'pi-ai',
       model: 'deepseek-chat',
@@ -151,7 +152,7 @@ describe('绑定链路 × 真实 persist 落盘（#53 回归）', () => {
     expect(result.ok).toBe(true);
     const after = readFileSync(patchPath, 'utf8');
     for (const expected of [
-      'requireMention: false', 'streaming: false', 'showToolResults: true', 'debug: true',
+      'requireMention: false', 'streaming: false', 'showToolResults: true', 'c2cShowSenderId: true', 'debug: true',
       'provider: pi-ai', 'groupPrompt: 群聊提示词', 'directPrompt: 私聊提示词', 'cwd: ~/projects',
       'c2cMode: allowlist', 'c2cAllow:', '- u1',
     ]) {

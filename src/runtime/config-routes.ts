@@ -41,7 +41,7 @@ export interface ConfigRpcOptions {
 
 /** 设置页可编辑的配置键（白名单：只收用户必要的字段，其余走 patch/env） */
 const EDITABLE_CONFIG_KEYS = new Set([
-  'requireMention', 'streaming', 'showToolResults', 'debug',
+  'requireMention', 'streaming', 'showToolResults', 'c2cShowSenderId', 'debug',
   'provider', 'model', 'preset',
   'groupPrompt', 'directPrompt',
   'messageHandlingMode',
@@ -72,6 +72,7 @@ const EDITABLE_CONFIG_SCHEMAS: Record<string, (value: unknown) => unknown> = {
   requireMention: (v) => booleanSchema(v, 'requireMention'),
   streaming: (v) => booleanSchema(v, 'streaming'),
   showToolResults: (v) => booleanSchema(v, 'showToolResults'),
+  c2cShowSenderId: (v) => booleanSchema(v, 'c2cShowSenderId'),
   debug: (v) => booleanSchema(v, 'debug'),
   provider: stringSchema('provider'),
   model: stringSchema('model'),

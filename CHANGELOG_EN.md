@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### New Features
 
+- **Sender tag in direct messages**: turn on `c2cShowSenderId` to prefix direct messages with `[nickname (openid)]`, matching group messages and making multiple direct-chat users easier to tell apart; off by default with the original format unchanged.
 - **FAQ and feedback links in settings**: "FAQ" and "Feedback" links now sit next to the version number in the top-right corner of the account card and open the official QQ Bot FAQ and the project's GitHub issues in a new window; the settings section, main panel, and sidebar bind page share the same entries.
 - **Support for the dsh 0.3.0-rc.1 host**: the plugin loads and works on 0.3.0-rc.1; 0.2.x hosts are unaffected.
 - **Notice when a question wait expires**: after the `ask_user_question` wait runs out (120 seconds by default), QQ gets a one-line notice and the task goes on.

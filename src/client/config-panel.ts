@@ -55,6 +55,33 @@ const MESSAGE_HANDLING_OPTIONS: ReadonlyArray<{ value: MessageHandlingMode; labe
 
 const DRAFT_STORAGE_KEY = 'im-qqbot/config-draft/v1';
 
+/** 基础设置开关：默认值与 ConfigSchema 保持一致 */
+const BASIC_SWITCH_FIELDS: ReadonlyArray<{
+  key: 'requireMention' | 'streaming' | 'showToolResults' | 'c2cShowSenderId';
+  label: string;
+  defaultOn: boolean;
+  help?: string;
+}> = [
+  { key: 'requireMention', label: '群聊仅回复 @机器人的消息', defaultOn: true },
+  { key: 'streaming', label: '流式输出', defaultOn: true },
+  { key: 'showToolResults', label: '显示工具调用结果', defaultOn: false },
+  {
+    key: 'c2cShowSenderId',
+    label: '私聊消息附带发送者标识',
+    defaultOn: false,
+    help: '开启后私聊消息正文会带 [昵称 (openid)] 前缀，格式与群聊一致；默认关闭。',
+  },
+];
+
+const PROMPT_FIELDS: ReadonlyArray<{ key: 'groupPrompt' | 'directPrompt'; label: string; hint?: string }> = [
+  { key: 'groupPrompt', label: '群聊补充提示词' },
+  {
+    key: 'directPrompt',
+    label: '私聊补充提示词',
+    hint: '开启「私聊消息附带发送者标识」后，消息正文会带 [昵称 (openid)] 前缀，可在这里说明希望模型如何使用该标识。',
+  },
+];
+
 function storedDraft(): ConfigDraft | undefined {
   try {
     const text = sessionStorage.getItem(DRAFT_STORAGE_KEY);
@@ -406,15 +433,12 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
       commandsError ? createElement('p', { className: 'imqb-cmd-error', role: 'alert' }, `命令清单加载失败：${commandsError}`) : null,
       createElement(SlashCommandList, { commands }),
       createElement('div', { className: 'imqb-cfg-group-title' }, '基础设置'),
-      ...([
-        ['requireMention', '群聊仅回复 @机器人的消息'],
-        ['streaming', '流式输出'],
-        ['showToolResults', '显示工具调用结果'],
-      ] as const).map(([key, label]) => createElement('div', { className: 'imqb-cfg-field', key },
+      ...BASIC_SWITCH_FIELDS.map(({ key, label, defaultOn, help }) => createElement('div', { className: 'imqb-cfg-field', key },
         createElement('div', { className: 'imqb-cfg-head' },
           createElement('span', { className: 'imqb-cfg-label' }, label),
-          createElement(Switch, { label, checked: form[key] ?? key !== 'showToolResults',
-            onChange: (value: boolean) => patch(key, value) })))),
+          createElement(Switch, { label, checked: form[key] ?? defaultOn,
+            onChange: (value: boolean) => patch(key, value) })),
+        help === undefined ? null : createElement('p', { className: 'imqb-cfg-hint' }, help))),
       createElement('div', { className: 'imqb-cfg-field' },
         createElement('div', { className: 'imqb-cfg-head' },
           createElement('span', { className: 'imqb-cfg-label' }, '消息处理方式'),
@@ -453,12 +477,11 @@ export function ConfigPanel({ bindPhase, appId }: ConfigPanelProps = {}): ReactN
         panelNotice: presetsError ? '候选加载失败，可直接手动输入' : undefined,
         onChange: (value: string) => patch('preset', value),
       }),
-      ...([
-        ['groupPrompt', '群聊补充提示词'], ['directPrompt', '私聊补充提示词'],
-      ] as const).map(([key, label]) => createElement('div', { className: 'imqb-cfg-field', key },
+      ...PROMPT_FIELDS.map(({ key, label, hint }) => createElement('div', { className: 'imqb-cfg-field', key },
         createElement('label', { className: 'imqb-cfg-label', htmlFor: `imqq-${key}` }, label),
         createElement('textarea', { id: `imqq-${key}`, className: 'imqb-cfg-textarea', value: form[key] ?? '', rows: 3,
-          onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => patch(key, event.target.value) }))),
+          onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => patch(key, event.target.value) }),
+        hint === undefined ? null : createElement('p', { className: 'imqb-cfg-hint' }, hint))),
       createElement('div', { className: 'imqb-cfg-group-title' }, '视觉理解'),
       createElement('div', { className: 'imqb-cfg-field' },
         createElement('div', { className: 'imqb-cfg-head' },

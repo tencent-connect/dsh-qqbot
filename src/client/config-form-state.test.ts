@@ -80,6 +80,16 @@ describe('config form draft reconciliation', () => {
     expect(parseConfigDraft({ baseline: baseline(), form: { access: { c2cMode: 'open' } } })).toBeUndefined();
     expect(parseConfigDraft(configDraft(baseline(), { ...baseline(), model: 'draft' }))?.form.model).toBe('draft');
   });
+
+  it('submits c2cShowSenderId and restores it from a stored draft', () => {
+    const base = baseline();
+    const form: ConfigWire = { ...base, c2cShowSenderId: true };
+
+    expect(configPatch(base, form)).toEqual({ c2cShowSenderId: true });
+    expect(configDraft(base, form).form.c2cShowSenderId).toBe(true);
+    expect(parseConfigDraft(configDraft(base, form))?.form.c2cShowSenderId).toBe(true);
+    expect(parseConfigDraft({ baseline: base, form: { ...base, c2cShowSenderId: 'yes' as never } })).toBeUndefined();
+  });
 });
 
 describe('command-mode drafts', () => {
