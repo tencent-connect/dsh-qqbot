@@ -105,6 +105,8 @@ export interface ImQQBotConfig {
   processingTimeoutMs: number;
   /** 待答问题超时(ms)，超时自动拒绝并提示（ask_user_question） */
   askTimeoutMs: number;
+  /** 快捷按钮：助手消息尾部编号选项自动补挂可点击按钮（点击等同回复编号） */
+  quickReplyButtons: boolean;
   /** 群历史缓冲条数 */
   historyLimit: number;
   /** 访问控制 */
@@ -150,6 +152,7 @@ export const ConfigSchema: Schema<ImQQBotConfig> = Schema.object({
     .description('消息处理方式：排队=当前任务结束后处理新消息，插话=新消息补充到当前任务'),
   processingTimeoutMs: Schema.number().default(30 * 60 * 1000).description('处理超时(ms)，超时中断当前 turn；<=0 不超时'),
   askTimeoutMs: Schema.number().default(5 * 60 * 1000).description('待答问题超时(ms)，超时自动拒绝并提示'),
+  quickReplyButtons: Schema.boolean().default(true).description('助手消息尾部编号选项自动补挂可点击按钮（点击等同回复编号）'),
   historyLimit: Schema.number().default(10).description('群历史缓冲条数'),
   access: AccessControlSchema.default({
     c2cMode: 'open',
