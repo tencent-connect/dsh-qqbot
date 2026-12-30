@@ -103,6 +103,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `requireMention` | boolean | `true` | Whether group messages require @bot to trigger |
 | `groupPrompt` | string | - | Extra system prompt for group chats |
 | `directPrompt` | string | - | Extra system prompt for direct chats |
+| `questionStylePrompt` | boolean | `true` | Whether to inject the question-style prompt (ask via `ask_user_question` instead of plain-text numbered options) |
 | `textChunkLimit` | number | `4500` | Max chars per message |
 | `streaming` | boolean | `true` | Enable streaming output (always disabled in groups) |
 | `sessionIdleTimeout` | number | `0` | Session idle timeout (ms); `<=0` disables eviction (the default; sessions are managed by the host); can be toggled with a preset duration in the settings page. When enabled, an idle session is disposed and disappears from the host sidebar until its next message |

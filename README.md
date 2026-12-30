@@ -103,6 +103,7 @@ npx @deepseek-ai/dsh web --patch /path/to/dsh-qqbot/cordis.dev.yml
 | `requireMention` | boolean | `true` | 群聊是否需要 @bot 才触发 |
 | `groupPrompt` | string | - | 群聊额外 system prompt |
 | `directPrompt` | string | - | 私聊额外 system prompt |
+| `questionStylePrompt` | boolean | `true` | 是否注入「提问规约」（要求需要用户做选择/确认时用 `ask_user_question`，不要用编号纯文本列选项） |
 | `textChunkLimit` | number | `4500` | 单条消息最大字符数 |
 | `streaming` | boolean | `true` | 是否启用流式输出（群聊始终不启用） |
 | `sessionIdleTimeout` | number | `0` | 会话闲置超时(ms)；`<=0` 表示不回收（默认，会话由宿主管控），可在设置页开关并选择时长。开启后，闲置的会话会被卸载，宿主侧边栏里对应的会话会消失，直到该对话再来一条消息 |
