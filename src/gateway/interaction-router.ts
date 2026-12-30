@@ -83,6 +83,11 @@ export interface InteractionHandlerDeps {
   ack: InteractionAck;
   logger: Pick<Logger, 'info' | 'warn' | 'error'>;
   target: InteractionDispatchTarget;
+  /**
+   * 问答/审批都未命中时的兜底（快捷按钮 t:'quick'）。
+   * 返回 true 表示事件已被消费，避免调用方再判一次 ACK 码。
+   */
+  fallthrough?: (event: InteractionEvent) => boolean;
 }
 
 /**
@@ -93,7 +98,7 @@ export interface InteractionHandlerDeps {
  * 不影响后续处理（客户端最多转圈到超时）。无需回应的类型直接返回。
  */
 export async function handleInteractionEvent(event: InteractionEvent, deps: InteractionHandlerDeps): Promise<void> {
-  const { ack, logger, target } = deps;
+  const { ack, logger, target, fallthrough } = deps;
   const kind = classifyInteraction(event);
   if (kind === null) return;
 
@@ -109,6 +114,7 @@ export async function handleInteractionEvent(event: InteractionEvent, deps: Inte
     return;
   }
   const result = dispatchInteraction(event, target);
+  if (!result.handled && result.error === undefined) fallthrough?.(event);
   if (result.error) {
     logger.error(`im-qqbot: interaction handler failed id=${event.id}: ${formatError(result.error)}`);
   }
