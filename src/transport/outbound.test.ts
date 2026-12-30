@@ -470,6 +470,71 @@ describe('OutboundRouter: deliverables/presented', () => {
   });
 });
 
+describe('OutboundRouter: assistant/message 轮内去重', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const sid = { header: { id: 'sess-qq' } };
+  const scheduledInput = { type: 'user/message', data: { source: { kind: 'schedule' } } };
+
+  it('同一 message id 重放时只发送一次（流式 flush 后不再走静态全文）', async () => {
+    const { outbound, bot } = setup();
+    outbound.routeSessionEvent(sid, { type: 'turn/start', data: { turn: 1 } });
+    outbound.routeSessionEvent(sid, scheduledInput);
+    outbound.routeStreamFrame('sess-qq', start('a1'));
+    outbound.routeStreamFrame('sess-qq', delta('a1', 'hello'));
+    await vi.advanceTimersByTimeAsync(200);
+
+    const message = {
+      type: 'assistant/message',
+      data: { message: { id: 'm1', content: [{ type: 'text', text: 'hello' }] } },
+    };
+    outbound.routeSessionEvent(sid, message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
+
+    outbound.routeSessionEvent(sid, message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('assistant/message 收尾后的迟到 delta 不会重开 buffer 重复发送', async () => {
+    const { outbound, bot } = setup();
+    outbound.routeSessionEvent(sid, { type: 'turn/start', data: { turn: 2 } });
+    outbound.routeSessionEvent(sid, scheduledInput);
+    outbound.routeStreamFrame('sess-qq', start('a2'));
+    outbound.routeSessionEvent(sid, {
+      type: 'assistant/message',
+      data: { message: { id: 'm2', content: [{ type: 'text', text: 'ok' }] } },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
+
+    outbound.routeStreamFrame('sess-qq', delta('a2', 'late duplicate'));
+    outbound.routeSessionEvent(sid, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('同一回合的不同 assistant/message 仍各自发送', async () => {
+    const { outbound, bot } = setup();
+    outbound.routeSessionEvent(sid, { type: 'turn/start', data: { turn: 3 } });
+    outbound.routeSessionEvent(sid, scheduledInput);
+    outbound.routeSessionEvent(sid, {
+      type: 'assistant/message',
+      data: { message: { id: 'm3a', content: [{ type: 'text', text: 'first' }] } },
+    });
+    outbound.routeSessionEvent(sid, {
+      type: 'assistant/message',
+      data: { message: { id: 'm3b', content: [{ type: 'text', text: 'second' }] } },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.sendMarkdown).toHaveBeenCalledTimes(2);
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(expect.anything(), 'first');
+    expect(bot.sendMarkdown).toHaveBeenCalledWith(expect.anything(), 'second');
+  });
+});
+
 describe('OutboundRouter: 主动推送策略与非 QQ 会话', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
