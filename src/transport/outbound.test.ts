@@ -481,7 +481,7 @@ describe('OutboundRouter: 主动推送策略与非 QQ 会话', () => {
     data: { turn: 7, message: { content: [{ type: 'text', text }] } },
   });
 
-  async function runExternalTurn(target: ReplyTarget, externalTurns?: 'off' | 'c2c' | 'all') {
+  async function runProactiveTurn(target: ReplyTarget, externalTurns?: 'off' | 'c2c' | 'all', input: unknown = externalInput) {
     const bot = createBot(createSession());
     const record = createRecord(target);
     const manager = {
@@ -491,7 +491,7 @@ describe('OutboundRouter: 主动推送策略与非 QQ 会话', () => {
     const outbound = createOutboundHandler(manager, bot, config, createLogger());
 
     outbound.routeSessionEvent(sid, { type: 'turn/start', data: { turn: 7 } });
-    outbound.routeSessionEvent(sid, externalInput);
+    outbound.routeSessionEvent(sid, input);
     outbound.routeSessionEvent(sid, reply('from desktop'));
     await vi.advanceTimersByTimeAsync(0);
     return bot;
@@ -503,7 +503,7 @@ describe('OutboundRouter: 主动推送策略与非 QQ 会话', () => {
     ['all：群聊外部回合也推送', groupTarget, 'all' as const, true],
     ['off：私聊外部回合不推送', c2cTarget, 'off' as const, false],
   ])('%s', async (_name, target, policy, delivered) => {
-    const bot = await runExternalTurn(target, policy);
+    const bot = await runProactiveTurn(target, policy);
     if (delivered) {
       expect(bot.sendMarkdown).toHaveBeenCalledWith(
         { scope: target.scope, targetId: target.targetId, forceProactive: true },
@@ -512,6 +512,25 @@ describe('OutboundRouter: 主动推送策略与非 QQ 会话', () => {
     } else {
       expect(bot.sendMarkdown).not.toHaveBeenCalled();
     }
+  });
+
+  it('internal 主动回合同样受 proactiveDelivery 策略约束', async () => {
+    const scheduled = { type: 'user/message', data: { source: { kind: 'schedule' } } };
+
+    const blocked = await runProactiveTurn(groupTarget, undefined, scheduled);
+    expect(blocked.sendMarkdown).not.toHaveBeenCalled();
+
+    const delivered = await runProactiveTurn(c2cTarget, undefined, scheduled);
+    expect(delivered.sendMarkdown).toHaveBeenCalledWith(
+      { scope: c2cTarget.scope, targetId: c2cTarget.targetId, forceProactive: true },
+      'from desktop',
+    );
+
+    const allowed = await runProactiveTurn(groupTarget, 'all', scheduled);
+    expect(allowed.sendMarkdown).toHaveBeenCalledWith(
+      { scope: groupTarget.scope, targetId: groupTarget.targetId, forceProactive: true },
+      'from desktop',
+    );
   });
 
   it('非 QQ 会话的回合不进入状态表', () => {
