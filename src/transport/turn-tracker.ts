@@ -132,7 +132,7 @@ export class TurnTracker implements DeliveryTargetResolver {
    * 本回合怎么发。
    * - 不是 QQ 会话 → undefined；
    * - 无回合状态或被动回合 → 沿用会话的 replyTarget（含 msgId）；
-   * - 主动回合 → 只保留地址并打 forceProactive；external 回合按策略可能不投递。
+   * - 主动回合 → 只保留地址并打 forceProactive；external/internal 都按 proactiveDelivery 策略可能不投递。
    */
   public planFor(sessionId: string): DeliveryPlan | undefined {
     const base = this.addressOf(sessionId);
@@ -141,7 +141,7 @@ export class TurnTracker implements DeliveryTargetResolver {
     if (tracked === undefined || deliveryMode(tracked.state) === 'passive') {
       return { target: base, proactive: false };
     }
-    if (tracked.state.origin === 'external' && !this.allowsExternal(base)) return undefined;
+    if (!this.allowsExternal(base)) return undefined;
     return {
       target: { scope: base.scope, targetId: base.targetId, forceProactive: true },
       proactive: true,
@@ -158,6 +158,7 @@ export class TurnTracker implements DeliveryTargetResolver {
   }
 
   private allowsExternal(target: ReplyTarget): boolean {
+    // 策略覆盖所有主动回合（external 与 internal），群聊默认只允许私聊。
     const policy = this.options.externalTurns;
     if (policy === 'all') return true;
     if (policy === 'c2c') return target.scope === 'c2c';
