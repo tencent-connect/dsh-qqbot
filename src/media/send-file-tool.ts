@@ -131,11 +131,14 @@ export function registerSendFileTool(
       //    上游 cb7add7 的「显式 target 必须是当前会话的对端」只校验显式 target；
       //    自动定位路径（exec.agent → currentTarget）仍可能落在已解绑的会话上，
       //    所以这条门禁与上游校验互补，两道都要。
+      //
+      //    判据只在能取到会话 id 时生效：连 id 都取不到（无 agent、无记录）时交给
+      //    下面那道上游校验报「当前会话不是 QQ 会话」，不抢它的文案。
       const liveRecord = exec.agent === undefined ? undefined : manager.findByAgent(exec.agent as DshAgent);
       const sessionId =
         liveRecord?.sessionId ??
         (exec.agent as { session?: { header?: { id?: string } } } | undefined)?.session?.header?.id;
-      if (sessionId === undefined || !manager.isCurrentBinding(sessionId)) {
+      if (sessionId !== undefined && !manager.isCurrentBinding(sessionId)) {
         throw new Error(
           'qqbot_send_file: 当前对话没有桥接到 QQ，文件不会外发（只在网页端可见）。不要重试或换 target，直接在回复里给出文件路径即可。',
         );
