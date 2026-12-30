@@ -109,6 +109,11 @@ function makeCtx(): Context {
   return {
     get: (): undefined => undefined,
     on: (): void => { /* noop */ },
+    // 0.5.6 的 ctx.inject(deps, cb)：工具注册改成等 tools 服务就绪后再注册。
+    // 测试里没有真宿主服务，直接同步回调即可（等价于「服务已就绪」）。
+    inject: (_deps: string[], cb: (scoped: Context) => void): void => {
+      cb({} as Context);
+    },
     effect: (execute: () => unknown, name?: string): void => {
       calls.effectNames.push(name);
       execute();
