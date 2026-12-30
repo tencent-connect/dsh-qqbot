@@ -30,6 +30,8 @@ export interface ChunkEvent {
 /** assistant/message 事件 */
 export interface MessageEvent {
   type: 'assistant/message';
+  /** 宿主消息 id，用于识别重放的同一 assistant/message。 */
+  messageId?: string;
   content: Array<{ type: string; text?: string }>;
 }
 
@@ -97,9 +99,13 @@ export function parseEvent(raw: RawSessionEvent): OutboundEvent | undefined {
     }
 
     case 'assistant/message': {
-      const message = (raw.data as { message?: { content?: Array<{ type: string; text?: string }> } }).message;
+      const message = (raw.data as { message?: { id?: unknown; content?: Array<{ type: string; text?: string }> } }).message;
       if (message === undefined || !Array.isArray(message.content)) return undefined;
-      return { type: 'assistant/message', content: message.content };
+      return {
+        type: 'assistant/message',
+        ...(typeof message.id === 'string' && message.id ? { messageId: message.id } : {}),
+        content: message.content,
+      };
     }
 
     case 'tool/call': {

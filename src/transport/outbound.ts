@@ -70,6 +70,10 @@ class OutboundRouter {
   private readonly presentedFiles = new Map<string, PresentedFileRef[]>();
   /** 每会话已见过的 present callId（轮内去重，防事件重放导致重复投递） */
   private readonly presentedCalls = new Map<string, Set<string>>();
+  /** 每会话本轮已发送的 assistant/message id（轮内去重，防事件重放重复发全文） */
+  private readonly sentMessages = new Map<string, Set<string>>();
+  /** 每会话已收尾的流式 attempt id（防 assistant/message 后迟到的 delta 再开 buffer） */
+  private readonly closedAttempts = new Map<string, string>();
   /**
    * 每会话最后一笔在途文本发送（assistant/message 的 flush 是 fire-and-forget，
    * turn/end 时需等待其完成再投递交付文件，保证回复文本先于文件到达用户）。
@@ -158,11 +162,14 @@ class OutboundRouter {
   public routeStreamFrame(agentId: string, delta: StreamDelta): void {
     if (delta.kind === 'attempt-start') {
       this.streamAttempts.set(agentId, delta.attemptId);
+      this.closedAttempts.delete(agentId);
       this.buffers.get(agentId)?.reset();
       return;
     }
 
-    // text-delta：首帧未见 start 时自愈记录，迟到帧丢弃
+    // text-delta：已由 assistant/message 收尾的 attempt 不再重新攒 buffer
+    if (this.closedAttempts.get(agentId) === delta.attemptId) return;
+    // 首帧未见 start 时自愈记录，迟到帧丢弃
     const current = this.streamAttempts.get(agentId);
     if (current === undefined) {
       this.streamAttempts.set(agentId, delta.attemptId);
@@ -210,16 +217,28 @@ class OutboundRouter {
     this.buffers.get(sessionId)?.cancel();
     this.buffers.delete(sessionId);
     this.streamAttempts.delete(sessionId);
+    this.closedAttempts.delete(sessionId);
     this.presentedFiles.delete(sessionId);
     this.presentedCalls.delete(sessionId);
+    this.sentMessages.delete(sessionId);
   }
 
   /** 完整 assistant 消息：有流式 buffer 则 flush，否则直接发送文本块 */
   private onMessage(sessionId: string, plan: DeliveryPlan, event: MessageEvent): void {
+    if (event.messageId !== undefined) {
+      let sent = this.sentMessages.get(sessionId);
+      if (sent === undefined) {
+        sent = new Set();
+        this.sentMessages.set(sessionId, sent);
+      }
+      if (sent.has(event.messageId)) return;
+      sent.add(event.messageId);
+    }
     const buffer = this.buffers.get(sessionId);
     if (buffer !== undefined && buffer.text.trim()) {
       this.trackText(sessionId, buffer.flush());
       this.buffers.delete(sessionId);
+      this.closeAttempt(sessionId);
       return;
     }
 
@@ -232,6 +251,12 @@ class OutboundRouter {
 
     this.trackText(sessionId, this.send(plan.target, fullText, 'sendMarkdown'));
     this.buffers.delete(sessionId);
+    this.closeAttempt(sessionId);
+  }
+
+  private closeAttempt(sessionId: string): void {
+    const attempt = this.streamAttempts.get(sessionId);
+    if (attempt !== undefined) this.closedAttempts.set(sessionId, attempt);
   }
 
   /** 记录每会话最后一笔在途文本任务（自身吞错：错误已由 send/flush 内部记录） */
@@ -296,9 +321,11 @@ class OutboundRouter {
       this.buffers.delete(sessionId);
     }
     this.streamAttempts.delete(sessionId);
+    this.closedAttempts.delete(sessionId);
     const files = this.presentedFiles.get(sessionId) ?? [];
     this.presentedFiles.delete(sessionId);
     this.presentedCalls.delete(sessionId);
+    this.sentMessages.delete(sessionId);
     // assistant/message 已在轮内先行发送的文本可能仍在途：与 turn/end 自身的 flush 一起等待
     const pending = this.pendingText.get(sessionId) ?? Promise.resolve();
     this.pendingText.delete(sessionId);
