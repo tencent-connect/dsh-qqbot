@@ -70,6 +70,9 @@ export async function bootstrapGateway(
     tokenBaseUrl: process.env.QQBOT_TOKEN_BASE_URL?.replace(/\/+$/, '') || 'https://api.bot.qq.com',
     userAgent,
     logger,
+    // 首次取 token 的瞬态超时/断网交给 SDK 的网关重连循环（默认无限次、带退避），
+    // 不能因一次 10s 超时让 start() 直接拒绝并永久离线（#163）。
+    tokenPrefetch: 'async',
   } as ConstructorParameters<typeof QQBot>[0]);
   logger.info(`QQBot SDK initialized (UA: ${userAgent})`);
 

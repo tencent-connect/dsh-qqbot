@@ -77,6 +77,18 @@ describe('connection status', () => {
     expect(status.get()).toEqual({ state: 'connecting', since: 1_000_000 });
   });
 
+  it('startup token fetch failure surfaces the reason while the SDK retries', () => {
+    const sdk = fakeBot();
+    const status = createConnectionStatus();
+    status.attach(sdk.bot);
+    sdk.transition('connecting');
+    sdk.error('Network error getting access_token: This operation was aborted');
+    expect(status.get()).toEqual({
+      state: 'connecting', since: 1_000_000, attempts: 1,
+      reason: 'Network error getting access_token: This operation was aborted',
+    });
+  });
+
   it('a recoverable drop counts the attempt, records the reason and hides the stale ping', () => {
     const sdk = fakeBot();
     const status = createConnectionStatus();
