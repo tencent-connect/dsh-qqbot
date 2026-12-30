@@ -59,7 +59,12 @@ function setup(own: ReplyTarget | undefined, targets?: DeliveryTargetResolver) {
   const { bot, calls } = fakeBot();
   const ownAgent = { id: 'session-1' } as DshAgent;
   const manager = {
-    findByAgent: (agent: DshAgent) => (agent === ownAgent && own !== undefined ? { replyTarget: own } : undefined),
+    findByAgent: (agent: DshAgent) =>
+      (agent === ownAgent && own !== undefined ? { sessionId: 'session-1', replyTarget: own } : undefined),
+    // 0 号外发门禁（本 PR 的 fix(media) 提交）：只有当前桥接会话可以发文件到 QQ。
+    // 上游 #105 的发送目标校验用例本意是测 target 合法性；本替身让 isCurrentBinding
+    // 对 setup 里注册的那个会话返回 true，那些用例继续只测自己的目的。
+    isCurrentBinding: (sessionId: string) => sessionId === 'session-1',
   } as unknown as SessionManager;
   let registered: RegisteredTool | undefined;
   const tools = {
